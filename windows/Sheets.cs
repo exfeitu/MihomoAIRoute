@@ -89,7 +89,7 @@ internal class Sheet : Form {
         };
         var local=new PaperButton(form,"打开本地数据目录","outline","",()=>{
             try{Process.Start("explorer.exe","\""+dataPath+"\"");}
-            catch(System.ComponentModel.Win32Exception){Tell(form,"无法打开本地目录","请在文件资源管理器中打开 %LOCALAPPDATA%\\MihomoAIRoute。");}
+            catch(System.ComponentModel.Win32Exception){Tell(form,"无法打开本地目录","请在文件资源管理器中打开程序目录下的 data 文件夹。");}
         });
         local.SetBounds(26,236,428,40);
         return form;

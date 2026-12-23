@@ -269,7 +269,9 @@ async function cli() {
     !["watch", "full", "top", "init", "check"].includes(command)
   )
     throw Error("setup");
-  const home = path.join(process.env.LOCALAPPDATA, "MihomoAIRoute");
+  const home =
+    process.env.MIHOMO_AI_ROUTE_HOME ||
+    path.join(path.dirname(path.resolve(process.argv[1])), "data");
   const opts = paths(home, path.join(process.env.APPDATA, "mihomo-party"));
   fs.mkdirSync(home, { recursive: true });
   const lock = path.join(home, "running.lock");
@@ -288,7 +290,7 @@ async function cli() {
   process.on("exit", () => fs.rmSync(lock, { force: true }));
   if (command === "init") {
     init(opts, core, group);
-    console.log("已生成 %LOCALAPPDATA%\\MihomoAIRoute\\MihomoAIRoute.js");
+    console.log("已生成 " + path.join(home, "MihomoAIRoute.js"));
     return;
   }
   await run(opts, command, (status) => console.log(JSON.stringify(status)));

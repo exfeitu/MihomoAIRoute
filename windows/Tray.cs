@@ -52,7 +52,7 @@ class RouteTray : Form {
     }
 
     static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
-    static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MihomoAIRoute");
+    static readonly string Home = Path.Combine(Root, "data");
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     readonly object stdinLock = new object();
@@ -353,10 +353,12 @@ class RouteTray : Form {
     }
 
     ProcessStartInfo Info(string args) {
-        return new ProcessStartInfo(Path.Combine(Root, "node.exe"), "--no-warnings engine.cjs " + args) {
+        var psi = new ProcessStartInfo(Path.Combine(Root, "node.exe"), "--no-warnings engine.cjs " + args) {
             WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8
         };
+        psi.EnvironmentVariables["MIHOMO_AI_ROUTE_HOME"] = Home;
+        return psi;
     }
 
     bool Setup() {

@@ -12,7 +12,7 @@ Windows 托盘应用，集成了 **Clash Party AI 自动分流检测** 与 **本
 1. 从 **Releases** 下载 Windows x64 压缩包，解压到固定目录。保留同目录下的 `engine.cjs`、`node.exe` 和许可文件。
 2. 在 Clash Party 中切到目标订阅，使用规则模式。确认该订阅有独有的策略组名。先备份自己的配置，避免同时启用会创建同名策略组的其他覆写。
 3. 运行 `MihomoAIRoute.exe`，点击“选择文件”并定位到 Clash Party 安装目录下的 `resources\sidecar\mihomo.exe`。输入该订阅独有的组名，和订阅名相同时可留空。点击“生成覆写”，再点“打开目录”。
-4. 将生成的 `%LOCALAPPDATA%\MihomoAIRoute\MihomoAIRoute.js` 原样导入 Clash Party 的本地 JavaScript 覆写，启用全局并重新应用。若客户端只提供编辑器，可新建本地 JS 覆写并粘贴完整内容。
+4. 将生成的 `<安装目录>\data\MihomoAIRoute.js` 原样导入 Clash Party 的本地 JavaScript 覆写，启用全局并重新应用。若客户端只提供编辑器，可新建本地 JS 覆写并粘贴完整内容。
 5. 等待首轮检测，或点击 **全量检测**。列表显示策略组顺位、静态资源延迟和三轮耗时。关闭窗口会最小化到托盘，双击图标可以重新打开。登录自启默认关闭，退出请用托盘菜单。
 
 首次生成的文件用于绑定。后续以 Clash Party 管理的覆写为准，不要反复导入初始文件。绑定失败时先检查客户端是否修改了脚本内容、是否已全局启用、当前订阅与策略组名是否匹配。
@@ -50,12 +50,12 @@ Windows 托盘应用，集成了 **Clash Party AI 自动分流检测** 与 **本
 
 ### 统计口径、迁移与已知限制
 
-- **增量统计与核对**：每隔约 0.5 秒采样 `/connections`，按连接字节增量累计，约每 8 秒批量写入本机 SQLite（`%LOCALAPPDATA%\MihomoAIRoute\meter.sqlite`，WAL 模式，默认保留 90 天，可自定义）。采样间隙结束的短连接及总计数差额归入 **未归属**，不虚构归属。
+- **增量统计与核对**：每隔约 0.5 秒采样 `/connections`，按连接字节增量累计，约每 8 秒批量写入本机 SQLite（`<安装目录>\data\meter.sqlite`，WAL 模式，默认保留 90 天，可自定义）。采样间隙结束的短连接及总计数差额归入 **未归属**，不虚构归属。
 - **直连与代理分离**：`DIRECT` / `COMPATIBLE` 流量单独计入直连总量，不计入代理消耗与订阅预算。
 - **进程补充识别**：当 Mihomo 未返回进程路径时，程序通过 Windows 原生 TCP/UDP 连接表（`GetExtendedTcpTable` / `GetExtendedUdpTable`）与进程查询补充识别 Antigravity、Codex、ChatGPT、Chrome/Edge/Firefox、Steam、VS Code 等应用；仍无法识别的代理连接标记为“未知应用”。
 - **节点倍率与别名**：自动识别节点名称中的 `0.1x`、`0.5倍`、`2倍率`、`×1.5` 等倍率（未标注按 `1×`），分别展示真实传输量与预估扣费流量；同一节点（相同协议/地址/端口）存在多个显示名称时自动归一。
 - **异常状态处理**：自动处理内核重启（计数回落重置基线）、睡眠唤醒、订阅切换与 Clash Party 未启动等待/恢复。
-- **旧流量账本迁移**：首次启动时如检测到旧版 `%LOCALAPPDATA%\ClashUsageMeter\data\meter.sqlite`，会自动在 `%LOCALAPPDATA%\MihomoAIRoute\backups\` 创建完整备份并无损迁移历史记录。
+- **旧流量账本迁移**：首次启动时如检测到旧版 `%LOCALAPPDATA%\ClashUsageMeter\data\meter.sqlite`，会自动在 `<安装目录>\data\backups\` 创建完整备份并无损迁移历史记录。
 - **已知限制**：服务商缓存额度可能包含手机等其他设备的用量；流量封装、服务商计费算法与采样间隔会导致本机统计与服务商账单存在合理误差；程序不记录完整 URL、请求正文、聊天内容、Cookie 或授权凭据，所有统计仅保存在本机。
 
 ## 检测与切换
@@ -86,7 +86,7 @@ Windows 托盘应用，集成了 **Clash Party AI 自动分流检测** 与 **本
 
 ## 数据与恢复
 
-本地数据位于 `%LOCALAPPDATA%\MihomoAIRoute`。状态文件包含本机路径、订阅标识、节点摘要、检测结果及最近 60 次统计。最近 5 份配置备份含运行配置和代理凭据，请将整个目录视为私有数据。异常断电可能留下临时检查目录。
+本地数据位于程序安装目录下的 `data\` 文件夹（例如 `D:\Apps\MihomoAIRoute\data`）。状态文件包含本机路径、订阅标识、节点摘要、检测结果及最近 60 次统计；流量数据库（`meter.sqlite`）、提醒设置（`meter_settings.json`）及备份（`backups\`）均保存在此目录中。最近 5 份配置备份含运行配置和代理凭据，请将整个目录视为私有数据。异常断电可能留下临时检查目录。
 
 写入前比较订阅、覆写及运行文件摘要，校验重复执行结果并调用本机内核的 -t 检查。只更新受管 JS 和运行副本，随后使用原进程的非强制热重载并核对分组。失败时恢复上一份备份。存在 pending.json 时下次运行先尝试恢复，若发现外部改动则停止，避免覆盖用户的修改。
 
