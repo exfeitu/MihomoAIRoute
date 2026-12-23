@@ -52,8 +52,8 @@ function detect(opts) {
     suggestedGroup: suggested,
   };
 }
-function init(opts, core, group) {
-  if (fs.existsSync(opts.db)) throw Error("exists");
+function init(opts, core, group, force = false) {
+  if (!force && fs.existsSync(opts.db)) throw Error("exists");
   const pf = yaml(opts.profiles),
     id = pf.current;
   const row = pf.items.find((x) => x.id === id);

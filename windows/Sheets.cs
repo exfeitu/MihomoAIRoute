@@ -61,8 +61,8 @@ internal class Sheet : Form {
         form.Field("检测结果",result,308);
         return form;
     }
-    internal static Sheet Settings(string dataPath,string keyPath){
-        var form=new Sheet("监测设置",376,"完成",false);
+    internal static Sheet Settings(string dataPath,string keyPath,Action onRebind=null){
+        var form=new Sheet("监测设置",onRebind!=null?424:376,"完成",false);
         form.Field("检查订阅变化","每分钟",66);
         form.Field("复测优先节点","每 6 小时",98);
         form.Field("全量检测","每天 03:00",130);
@@ -93,6 +93,13 @@ internal class Sheet : Form {
             catch(System.ComponentModel.Win32Exception){Tell(form,"无法打开本地目录","请在文件资源管理器中打开程序目录下的 data 文件夹。");}
         });
         local.SetBounds(26,236,428,40);
+        if(onRebind!=null){
+            var rebind=new PaperButton(form,"修改内核路径 / 重新绑定订阅","outline","",()=>{
+                form.Close();
+                onRebind();
+            });
+            rebind.SetBounds(26,286,428,40);
+        }
         return form;
     }
 }
@@ -105,8 +112,10 @@ internal sealed class BindSheet : Sheet {
     readonly PaperSelect core, group;
     readonly Label subInfo, error;
     readonly Func<string, ProcessStartInfo> info;
-    internal BindSheet(Func<string, ProcessStartInfo> engine) : base("绑定当前订阅", 398, "生成覆写", true) {
+    readonly bool rebindMode;
+    internal BindSheet(Func<string, ProcessStartInfo> engine, bool rebind = false) : base(rebind ? "修改内核与订阅绑定" : "绑定当前订阅", 398, "生成覆写", true) {
         info = engine;
+        rebindMode = rebind;
         if (CancelButton is Control) {
             var c = (Control)CancelButton;
             c.Text = "暂不绑定";
@@ -179,7 +188,7 @@ internal sealed class BindSheet : Sheet {
         }
         var name = (group.SelectedValue ?? "").Trim();
         if (name.Contains("\"") || name.EndsWith("\\")) { error.Text = "请检查策略组名中的引号或末尾反斜杠。"; group.Focus(); return; }
-        using (var proc = Process.Start(info("init \"" + exe + "\" \"" + name + "\""))) {
+        using (var proc = Process.Start(info((rebindMode ? "reinit \"" : "init \"") + exe + "\" \"" + name + "\""))) {
             string result = proc.StandardOutput.ReadToEnd(); proc.WaitForExit();
             if (proc.ExitCode != 0) {
                 error.Text = "绑定失败，请检查当前订阅和策略组名。";

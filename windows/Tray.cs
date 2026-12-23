@@ -234,7 +234,19 @@ class RouteTray : Form {
         using (var b = new SolidBrush(status.ForeColor)) g.FillEllipse(b, l + 1, h - 30, 8, 8);
     }
 
-    void Settings() { using (var dialog = Sheet.Settings(Home, RunKey)) dialog.ShowDialog(this); }
+    void Settings() { using (var dialog = Sheet.Settings(Home, RunKey, Rebind)) dialog.ShowDialog(this); }
+    void Rebind() {
+        using (var setup = new BindSheet(Info, true)) {
+            if (setup.ShowDialog(this) == DialogResult.OK) {
+                var msg = new Dictionary<string, object>();
+                msg["cmd"] = "route_recheck";
+                SendJson(msg);
+                using (var note = Sheet.Note("已更新绑定", "已在 data 目录生成最新的 MihomoAIRoute.js。\r\n如尚未导入 Clash Party 全局覆写，请导入并启用。", "打开目录", true)) {
+                    if (note.ShowDialog(this) == DialogResult.OK) Process.Start("explorer.exe", "\"" + Home + "\"");
+                }
+            }
+        }
+    }
     void OpenPanel() { ShowInTaskbar = true; Show(); WindowState = FormWindowState.Normal; Activate(); }
     void OpenTrafficLedger() { OpenPanel(); SelectTab(2); }
 
@@ -372,12 +384,40 @@ class RouteTray : Form {
         return true;
     }
 
+    class AutoDetectPayload {
+        public string profileName, suggestedGroup;
+        public string[] groups;
+    }
+
+    bool TryAutoBind() {
+        try {
+            var cores = ProcessLookup.FindMihomoExecutables();
+            if (cores.Length != 1) return false;
+            using (var proc = Process.Start(Info("detect"))) {
+                string output = proc.StandardOutput.ReadToEnd(); proc.WaitForExit();
+                if (proc.ExitCode != 0 || string.IsNullOrEmpty(output)) return false;
+                var res = json.Deserialize<AutoDetectPayload>(output);
+                if (res == null || string.IsNullOrEmpty(res.suggestedGroup)) return false;
+                // Only auto-bind silently when unambiguously matched (group == profileName or single group)
+                bool unambiguous = (!string.IsNullOrEmpty(res.profileName) && res.suggestedGroup == res.profileName) ||
+                    (res.groups != null && res.groups.Length == 1);
+                if (!unambiguous) return false;
+                using (var initProc = Process.Start(Info("init \"" + cores[0] + "\" \"" + res.suggestedGroup + "\""))) {
+                    initProc.StandardOutput.ReadToEnd(); initProc.WaitForExit();
+                    return initProc.ExitCode == 0;
+                }
+            }
+        } catch { return false; }
+    }
+
     void StartEngine() {
         try {
             Directory.CreateDirectory(Home);
-            if (!silentStart && !File.Exists(Path.Combine(Home, "state.json"))) {
-                // Allow user to bind AI routing on interactive launch, or skip and still run Traffic Ledger
-                Setup();
+            if (!File.Exists(Path.Combine(Home, "state.json"))) {
+                if (!TryAutoBind() && !silentStart) {
+                    // Only ask user when auto-detection finds multiple or zero candidates
+                    Setup();
+                }
             }
             child = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
             child.OutputDataReceived += (s, e) => {

@@ -267,7 +267,9 @@ async function cli() {
   const [command, core, group] = process.argv.slice(2);
   if (
     process.platform !== "win32" ||
-    !["watch", "full", "top", "init", "check", "detect"].includes(command)
+    !["watch", "full", "top", "init", "reinit", "check", "detect"].includes(
+      command,
+    )
   )
     throw Error("setup");
   const home =
@@ -293,8 +295,8 @@ async function cli() {
   }
   fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
   process.on("exit", () => fs.rmSync(lock, { force: true }));
-  if (command === "init") {
-    init(opts, core, group);
+  if (command === "init" || command === "reinit") {
+    init(opts, core, group, command === "reinit");
     console.log("已生成 " + path.join(home, "MihomoAIRoute.js"));
     return;
   }
