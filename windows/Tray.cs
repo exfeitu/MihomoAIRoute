@@ -158,6 +158,7 @@ class RouteTray : Form {
             else { Send("quit"); icon.Visible = false; }
         };
         Load += (s, e) => {
+            Theme.StyleWindow(this);
             icon.Visible = true;
             BeginInvoke((Action)StartEngine);
         };
@@ -277,6 +278,7 @@ class RouteTray : Form {
     }
 
     void ApplyTheme() {
+        Theme.StyleWindow(this);
         BackColor = Theme.Paper;
         ForeColor = Theme.Ink;
         title.ForeColor = Theme.Ink;

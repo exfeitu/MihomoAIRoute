@@ -1,55 +1,74 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 internal static class Theme {
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
     internal static bool Dark { get; private set; }
     internal static Color Paper = Hex("FAF9F5"), Surface = Hex("FFFEFA"), Sand = Hex("F0EEE7"),
-        Line = Hex("DDDBD1"), Ink = Hex("2D2B27"), Quiet = Hex("6A665E"), Clay = Hex("AB482A"),
-        Warm = Hex("F5E6DA"), Green = Hex("35694F"), Red = Hex("9D382C"), Blue = Hex("4967C6"),
-        Amber = Hex("C57B20"), CardDark = Hex("1D3A4C"), CardDarkSub = Hex("BFD6E2");
+        Line = Hex("E5E2D9"), Ink = Hex("262420"), Quiet = Hex("6E6A61"), Clay = Hex("C45534"),
+        Warm = Hex("F6E9E0"), Green = Hex("2F6E52"), Red = Hex("B03A2E"), Blue = Hex("536EB5"),
+        Amber = Hex("C57B20");
 
     internal static void SetDark(bool dark) {
         Dark = dark;
         if (dark) {
-            Paper = Hex("181715");
+            Paper = Hex("191816");
             Surface = Hex("22201D");
-            Sand = Hex("2C2925");
-            Line = Hex("3C3832");
+            Sand = Hex("2B2824");
+            Line = Hex("38342E");
             Ink = Hex("EDE9E0");
-            Quiet = Hex("9F998E");
-            Clay = Hex("D46B48");
-            Warm = Hex("3B2A23");
+            Quiet = Hex("9C968B");
+            Clay = Hex("D97757");
+            Warm = Hex("382923");
             Green = Hex("52B788");
             Red = Hex("E06B5E");
-            Blue = Hex("7898F0");
+            Blue = Hex("7C98E8");
             Amber = Hex("E3A03B");
-            CardDark = Hex("2A2520");
-            CardDarkSub = Hex("BFB7AA");
         } else {
             Paper = Hex("FAF9F5");
             Surface = Hex("FFFEFA");
             Sand = Hex("F0EEE7");
-            Line = Hex("DDDBD1");
-            Ink = Hex("2D2B27");
-            Quiet = Hex("6A665E");
-            Clay = Hex("AB482A");
-            Warm = Hex("F5E6DA");
-            Green = Hex("35694F");
-            Red = Hex("9D382C");
-            Blue = Hex("4967C6");
+            Line = Hex("E5E2D9");
+            Ink = Hex("262420");
+            Quiet = Hex("6E6A61");
+            Clay = Hex("C45534");
+            Warm = Hex("F6E9E0");
+            Green = Hex("2F6E52");
+            Red = Hex("B03A2E");
+            Blue = Hex("536EB5");
             Amber = Hex("C57B20");
-            CardDark = Hex("1D3A4C");
-            CardDarkSub = Hex("BFD6E2");
         }
     }
 
+    static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
+
+    internal static void StyleWindow(Form form) {
+        if (form == null || !form.IsHandleCreated) return;
+        try {
+            int darkVal = Dark ? 1 : 0;
+            DwmSetWindowAttribute(form.Handle, 20, ref darkVal, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+            int caption = ColorRef(Paper);
+            DwmSetWindowAttribute(form.Handle, 35, ref caption, sizeof(int)); // DWMWA_CAPTION_COLOR
+            int text = ColorRef(Ink);
+            DwmSetWindowAttribute(form.Handle, 36, ref text, sizeof(int)); // DWMWA_TEXT_COLOR
+            int border = ColorRef(Line);
+            DwmSetWindowAttribute(form.Handle, 34, ref border, sizeof(int)); // DWMWA_BORDER_COLOR
+            int round = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(form.Handle, 33, ref round, sizeof(int)); // DWMWA_WINDOW_CORNER_PREFERENCE
+        } catch { }
+    }
+
     static Color Hex(string s) { return ColorTranslator.FromHtml("#" + s); }
-    internal static readonly Font Body = Face(10), Small = Face(9), Tiny = Face(8.5f), Medium = Face(10, true),
-        Em = Face(12, true), Heading = Face(15, true), Metric = Face(16, true),
-        Brand = new Font("Georgia", 15, FontStyle.Bold),
-        Number = new Font("Consolas", 10.5f), NumberSmall = new Font("Consolas", 9.5f);
+    internal static readonly Font Body = Face(9.8f), Small = Face(8.8f), Tiny = Face(8.2f), Medium = Face(9.8f, true),
+        Em = Face(12, true), Heading = Face(14.5f, true), Metric = Face(16.5f, true),
+        Brand = new Font("Georgia", 14.5f, FontStyle.Bold),
+        Number = new Font("Consolas", 10.2f), NumberSmall = new Font("Consolas", 9.2f);
 
     static Font Face(float pt, bool bold = false) {
         return new Font("Microsoft YaHei UI", pt, bold ? FontStyle.Bold : FontStyle.Regular);
@@ -94,7 +113,7 @@ internal static class Theme {
             p.AddArc(x, y, d, d, 180, 90); p.AddArc(x + w - d, y, d, d, 270, 90);
             p.AddArc(x + w - d, y + h - d, d, d, 0, 90); p.AddArc(x, y + h - d, d, d, 90, 90); p.CloseFigure();
             g.FillPath(brush, p);
-            g.DrawPath(pen, p);
+            if (edge != fill) g.DrawPath(pen, p);
         }
     }
 
@@ -102,13 +121,13 @@ internal static class Theme {
         var saved = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TranslateTransform(x, y);
-        using (var pen = new Pen(color, 1.6f))
+        using (var pen = new Pen(color, 1.55f))
         using (var brush = new SolidBrush(color)) {
             pen.StartCap = pen.EndCap = LineCap.Round;
             pen.LineJoin = LineJoin.Round;
             switch (kind) {
                 case "route":
-                    pen.Width = 2.4f;
+                    pen.Width = 2.3f;
                     g.DrawLines(pen, new[] { new Point(2, 13), new Point(9, 13), new Point(16, 5), new Point(23, 5) });
                     g.DrawLines(pen, new[] { new Point(9, 13), new Point(16, 21), new Point(23, 21) });
                     foreach (var p in new[] { new Point(3, 13), new Point(23, 5), new Point(23, 21) })
@@ -118,9 +137,9 @@ internal static class Theme {
                     g.DrawArc(pen, 2, 2, 12, 12, -52, 293);
                     g.DrawLines(pen, new[] { new Point(10, 4), new Point(13, 3), new Point(13, 0) });
                     break;
-                case "pause": pen.Width = 2.3f; g.DrawLine(pen, 5, 3, 5, 13); g.DrawLine(pen, 11, 3, 11, 13); break;
+                case "pause": pen.Width = 2.2f; g.DrawLine(pen, 5, 3, 5, 13); g.DrawLine(pen, 11, 3, 11, 13); break;
                 case "play": g.FillPolygon(brush, new[] { new Point(4, 2), new Point(14, 8), new Point(4, 14) }); break;
-                case "more": for (int i = 1; i < 15; i += 6) g.FillEllipse(brush, i, 7, 2.8f, 2.8f); break;
+                case "more": for (int i = 1; i < 15; i += 6) g.FillEllipse(brush, i, 7, 2.6f, 2.6f); break;
                 case "down": g.DrawLines(pen, new[] { new Point(3, 6), new Point(8, 11), new Point(13, 6) }); break;
                 case "tick": g.DrawLines(pen, new[] { new Point(2, 8), new Point(6, 12), new Point(14, 4) }); break;
                 case "next": g.DrawLines(pen, new[] { new Point(6, 3), new Point(11, 8), new Point(6, 13) }); break;
@@ -141,13 +160,13 @@ internal static class Theme {
     internal static ContextMenuStrip Menu() {
         return new ContextMenuStrip {
             Renderer = new PaperMenu(), ShowImageMargin = false, Font = Body,
-            Padding = new Padding(4), BackColor = Surface, ForeColor = Ink
+            Padding = new Padding(5), BackColor = Surface, ForeColor = Ink
         };
     }
 
-    internal static ToolStripMenuItem Item(ContextMenuStrip menu, string text, Action run, int width = 220) {
+    internal static ToolStripMenuItem Item(ContextMenuStrip menu, string text, Action run, int width = 224) {
         var entry = new ToolStripMenuItem(text, null, (s, e) => { if (run != null) run(); }) {
-            AutoSize = false, Width = width, Height = 34, Padding = new Padding(6, 0, 6, 0)
+            AutoSize = false, Width = width, Height = 34, Padding = new Padding(8, 0, 8, 0)
         };
         menu.Items.Add(entry);
         return entry;
@@ -161,7 +180,7 @@ internal static class Theme {
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
             if (e.Item.Selected && e.Item.Enabled) {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                Box(e.Graphics, new Rectangle(Point.Empty, e.Item.Size), 6, Sand, Sand);
+                Box(e.Graphics, new Rectangle(2, 1, e.Item.Width - 4, e.Item.Height - 2), 6, Sand, Sand);
             }
         }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
@@ -169,7 +188,7 @@ internal static class Theme {
             base.OnRenderItemText(e);
         }
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) {
-            using (var p = new Pen(Line)) e.Graphics.DrawLine(p, 8, 3, e.Item.Width - 8, 3);
+            using (var p = new Pen(Line)) e.Graphics.DrawLine(p, 10, 3, e.Item.Width - 10, 3);
         }
     }
 }
@@ -203,24 +222,26 @@ internal class PaperButton : Button {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         bool primary = style == "primary", tab = style == "tab", wire = style == "outline", chip = style == "chip",
             toggle = style == "toggle" || AccessibleRole == AccessibleRole.CheckButton;
-        Color fg = !Enabled ? Theme.Quiet : primary ? Color.White : chip ? Theme.Green : tab && !active ? Theme.Quiet : Theme.Ink;
+        Color fg = !Enabled ? Theme.Quiet : primary ? Color.White : chip ? Theme.Clay : tab && !active ? Theme.Quiet : Theme.Ink;
         Color bg = Parent != null ? Parent.BackColor : Theme.Paper;
         if (wire) bg = active ? Theme.Warm : Theme.Surface;
         if (chip) bg = Theme.Warm;
         if (hot && Enabled) bg = pressed ? Theme.Line : Theme.Sand;
-        if (primary) bg = !Enabled ? Theme.Sand : hot ? Color.FromArgb(145, 58, 32) : Theme.Clay;
+        if (primary) bg = !Enabled ? Theme.Sand : hot ? Color.FromArgb(165, 68, 40) : Theme.Clay;
         g.Clear(Parent != null ? Parent.BackColor : Theme.Paper);
         var bounds = ClientRectangle;
         if (tab) bounds.Inflate(0, -4);
         Theme.Box(g, bounds, 8, bg, (wire || chip) ? (active ? Theme.Clay : Theme.Line) : bg);
-        if (tab && active) using (var p = new Pen(Theme.Clay, 2)) g.DrawLine(p, 7, Height - 2, Width - 7, Height - 2);
+        if (tab && active) using (var p = new Pen(Theme.Clay, 2)) g.DrawLine(p, 8, Height - 2, Width - 8, Height - 2);
         var font = tab && active ? Theme.Medium : Font;
         int w = TextRenderer.MeasureText(Text, font, Size.Empty, TextFormatFlags.NoPadding).Width;
         bool trailing = glyph == "down";
-        int iw = String.IsNullOrEmpty(glyph) ? 0 : Text.Length == 0 ? 16 : 23;
-        int x = Math.Max(4, (Width - w - iw) / 2);
-        if (iw > 0) Theme.Glyph(g, glyph, trailing ? Width - 26 : x, (Height - 16) / 2, fg);
-        var rect = new Rectangle(x + (trailing ? 0 : iw), 0, Width - x - iw - 2, Height);
+        int iw = String.IsNullOrEmpty(glyph) ? 0 : Text.Length == 0 ? 16 : 22;
+        int x = trailing ? 10 : Math.Max(4, (Width - w - iw) / 2);
+        if (iw > 0) Theme.Glyph(g, glyph, trailing ? Width - 22 : x, (Height - 16) / 2, trailing ? Theme.Quiet : fg);
+        var rect = trailing
+            ? new Rectangle(10, 0, Math.Max(10, Width - 34), Height)
+            : new Rectangle(x + iw, 0, Width - x - iw - 2, Height);
         if (toggle) {
             rect = new Rectangle(12, 0, Width - 72, Height);
             Theme.Box(g, new Rectangle(Width - 50, Height / 2 - 11, 39, 22), 10, active ? Theme.Clay : Theme.Quiet, active ? Theme.Clay : Theme.Quiet);
@@ -228,5 +249,149 @@ internal class PaperButton : Button {
         }
         if (Text.Length > 0) TextRenderer.DrawText(g, Text, font, rect, fg, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), fg, bg);
+    }
+}
+
+// Modern Claude-style custom dropdown replacing native WinForms ComboBox
+internal sealed class PaperSelect : Control {
+    readonly List<string> items = new List<string>();
+    readonly ContextMenuStrip menu = Theme.Menu();
+    string selectedValue = "";
+    string placeholder = "请选择";
+    bool hot;
+    internal Action<string> SelectionChanged;
+
+    internal string SelectedValue {
+        get { return selectedValue; }
+        set { selectedValue = value ?? ""; Invalidate(); }
+    }
+
+    internal string Placeholder {
+        get { return placeholder; }
+        set { placeholder = value ?? ""; Invalidate(); }
+    }
+
+    internal PaperSelect(Control host, string placeholderText = "请选择") {
+        placeholder = placeholderText;
+        Font = Theme.Small;
+        Cursor = Cursors.Hand;
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
+        host.Controls.Add(this);
+        Click += (s, e) => OpenMenu();
+    }
+
+    internal void SetItems(IEnumerable<string> list, string keepOrDefault = null) {
+        items.Clear();
+        if (list != null) {
+            foreach (var it in list) if (it != null) items.Add(it);
+        }
+        if (keepOrDefault != null) selectedValue = keepOrDefault;
+        else if (!items.Contains(selectedValue)) selectedValue = items.Count > 0 ? items[0] : "";
+        Invalidate();
+    }
+
+    internal bool HasItems { get { return items.Count > 0; } }
+
+    void OpenMenu() {
+        if (!Enabled || items.Count == 0) return;
+        menu.Items.Clear();
+        int menuW = Math.Max(Width, 180);
+        foreach (var it in items) {
+            string val = it;
+            string display = string.IsNullOrEmpty(val) ? placeholder : val;
+            var mi = Theme.Item(menu, display, () => {
+                if (selectedValue != val) {
+                    selectedValue = val;
+                    Invalidate();
+                    if (SelectionChanged != null) SelectionChanged(val);
+                }
+            }, menuW);
+            if (val == selectedValue) mi.Font = Theme.Medium;
+        }
+        menu.Show(this, new Point(0, Height + 4));
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hot = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = false; Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Parent != null ? Parent.BackColor : Theme.Paper);
+        Color bg = !Enabled ? Theme.Sand : hot ? Theme.Sand : Theme.Surface;
+        Color edge = Focused ? Theme.Clay : Theme.Line;
+        Theme.Box(g, ClientRectangle, 8, bg, edge);
+        string text = string.IsNullOrEmpty(selectedValue) ? placeholder : selectedValue;
+        Color fg = !Enabled || string.IsNullOrEmpty(selectedValue) ? Theme.Quiet : Theme.Ink;
+        TextRenderer.DrawText(g, text, Font, new Rectangle(11, 0, Math.Max(10, Width - 32), Height), fg,
+            TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
+        Theme.Glyph(g, "down", Width - 22, (Height - 16) / 2, Theme.Quiet);
+    }
+
+    protected override void Dispose(bool disposing) {
+        if (disposing) menu.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+// Claude-style segmented control for time ranges
+internal sealed class SegmentedBar : Control {
+    readonly string[] keys, labels;
+    int selectedIndex;
+    int hoverIndex = -1;
+    internal Action<string> SelectionChanged;
+
+    internal SegmentedBar(Control host, string[] keys, string[] labels, int initialIndex = 0) {
+        this.keys = keys;
+        this.labels = labels;
+        selectedIndex = initialIndex;
+        Font = Theme.Small;
+        Cursor = Cursors.Hand;
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        host.Controls.Add(this);
+    }
+
+    int HitTest(int x) {
+        if (keys.Length == 0 || Width <= 6) return -1;
+        float segW = (float)(Width - 6) / keys.Length;
+        int idx = (int)((x - 3) / segW);
+        return idx >= 0 && idx < keys.Length ? idx : -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) {
+        base.OnMouseMove(e);
+        int idx = HitTest(e.X);
+        if (idx != hoverIndex) { hoverIndex = idx; Invalidate(); }
+    }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hoverIndex = -1; Invalidate(); }
+    protected override void OnMouseClick(MouseEventArgs e) {
+        base.OnMouseClick(e);
+        int idx = HitTest(e.X);
+        if (idx >= 0 && idx != selectedIndex) {
+            selectedIndex = idx;
+            Invalidate();
+            if (SelectionChanged != null) SelectionChanged(keys[idx]);
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Parent != null ? Parent.BackColor : Theme.Paper);
+        Theme.Box(g, ClientRectangle, 8, Theme.Sand, Theme.Sand);
+        if (keys.Length == 0) return;
+        float segW = (float)(Width - 6) / keys.Length;
+        for (int i = 0; i < keys.Length; i++) {
+            var r = new Rectangle((int)(3 + i * segW), 3, Math.Max(10, (int)segW), Height - 6);
+            if (i == selectedIndex) {
+                Theme.Box(g, r, 6, Theme.Surface, Theme.Line);
+            }
+            Color fg = i == selectedIndex ? Theme.Ink : i == hoverIndex ? Theme.Ink : Theme.Quiet;
+            Font f = i == selectedIndex ? Theme.Medium : Font;
+            TextRenderer.DrawText(g, labels[i], f, r, fg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
     }
 }

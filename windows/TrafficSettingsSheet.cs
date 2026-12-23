@@ -26,7 +26,7 @@ internal sealed class TrafficSettingsSheet : Sheet {
     readonly TextBox retentionBox = new TextBox(), cooldownBox = new TextBox(), thresholdsBox = new TextBox();
     readonly TextBox appBurstBox = new TextBox(), appWinBox = new TextBox();
     readonly TextBox uploadSpikeBox = new TextBox(), uploadWinBox = new TextBox();
-    readonly ComboBox subCombo = new ComboBox();
+    readonly PaperSelect subSelect;
     readonly TextBox subBudgetBox = new TextBox(), subResetBox = new TextBox();
     readonly PaperButton alertsToggle;
     readonly MeterSettings working;
@@ -64,13 +64,9 @@ internal sealed class TrafficSettingsSheet : Sheet {
         y += 48;
         Theme.Label(this, "订阅月度预算与重置日（留空则自动读取服务商信息）", Theme.Medium, Theme.Ink).SetBounds(inset, y, 468, 24);
         y += 30;
-        Theme.Label(this, "选择订阅", Theme.Small, Theme.Quiet).SetBounds(inset, y, 120, 30);
-        subCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-        subCombo.Font = Theme.Body;
-        subCombo.BackColor = Theme.Surface;
-        subCombo.ForeColor = Theme.Ink;
-        subCombo.SetBounds(170, y, 324, 28);
-        Controls.Add(subCombo);
+        Theme.Label(this, "选择订阅", Theme.Small, Theme.Quiet).SetBounds(inset, y, 120, 32);
+        subSelect = new PaperSelect(this, "暂无订阅");
+        subSelect.SetBounds(170, y, 324, 32);
 
         var subList = new List<string>();
         if (knownSubs != null) {
@@ -83,22 +79,23 @@ internal sealed class TrafficSettingsSheet : Sheet {
                 if (!string.IsNullOrEmpty(k) && !subList.Contains(k)) subList.Add(k);
             }
         }
-        foreach (var s in subList) subCombo.Items.Add(s);
 
-        y += 40;
+        y += 42;
         RowInput("月度预算 (GiB)", subBudgetBox, "", y, 120);
         y += 40;
         RowInput("每月重置日 (1-31)", subResetBox, "", y, 120);
 
-        subCombo.SelectedIndexChanged += (s, e) => {
+        subSelect.SelectionChanged = val => {
             SaveCurrentSub();
-            currentSub = subCombo.SelectedItem as string ?? "";
+            currentSub = val ?? "";
             LoadCurrentSub();
         };
-        if (subCombo.Items.Count > 0) {
-            subCombo.SelectedIndex = 0;
+        if (subList.Count > 0) {
+            subSelect.SetItems(subList, subList[0]);
+            currentSub = subList[0];
+            LoadCurrentSub();
         } else {
-            subCombo.Enabled = subBudgetBox.Enabled = subResetBox.Enabled = false;
+            subSelect.Enabled = subBudgetBox.Enabled = subResetBox.Enabled = false;
         }
 
         y += 42;
