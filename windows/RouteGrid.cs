@@ -60,6 +60,19 @@ internal sealed class RouteGrid : DataGridView {
         SizeChanged+=(s,e)=>Fit();
         Fit();
     }
+    internal void ApplyTheme(){
+        BackgroundColor=Theme.Paper;
+        GridColor=Theme.Line;
+        DefaultCellStyle.BackColor=Theme.Paper;
+        DefaultCellStyle.ForeColor=Theme.Ink;
+        DefaultCellStyle.SelectionBackColor=Theme.Warm;
+        DefaultCellStyle.SelectionForeColor=Theme.Ink;
+        ColumnHeadersDefaultCellStyle.BackColor=Theme.Sand;
+        ColumnHeadersDefaultCellStyle.ForeColor=Theme.Quiet;
+        ColumnHeadersDefaultCellStyle.SelectionBackColor=Theme.Sand;
+        ColumnHeadersDefaultCellStyle.SelectionForeColor=Theme.Quiet;
+        Invalidate();
+    }
     void Add(string title,bool numeric,bool centered){
         var column=new DataGridViewTextBoxColumn{HeaderText=title,Name=title,SortMode=DataGridViewColumnSortMode.NotSortable};
         if(numeric)column.DefaultCellStyle.Font=Theme.Number;

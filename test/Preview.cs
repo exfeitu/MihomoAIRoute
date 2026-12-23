@@ -101,9 +101,36 @@ class Preview : RouteTray {
         ClientSize=new Size(1060,620);Data(42);Read<PaperButton>("records").PerformClick();RenderShot(this,"history");
         Require(Read<RouteGrid>("history").Visible,"history not visible");
         Call("SelectPage",false);Data(0,true);RenderShot(this,"loading");
+        // Verify Traffic Ledger tab in both Light & Dark mode
+        ClientSize=new Size(1080,740);
+        Call("SelectTab",2);
+        var panel=Read<TrafficPanel>("trafficPanel");
+        var reportJson=new JavaScriptSerializer().Serialize(new {
+            since=1798000000,step=3600,activeSub="主订阅 120G",status="running",paused=false,
+            downSpeed=2457600,upSpeed=184320,filteredTotal=1610612736L,
+            summary=new { proxyD=1450000000L, proxyU=160612736L, proxyTotal=1610612736L, billTotal=1920000000L, directTotal=524288000L, unassignedTotal=12582912L },
+            trend=Enumerable.Range(0,12).Select(i=>new { label=(8+i).ToString("00")+":00", ts=1798000000+i*3600, d=(i%4+1)*120000000L, u=(i%3+1)*18000000L }).ToArray(),
+            budgets=new [] {
+                new { name="主订阅 120G", active=true, usedBytes=102L*1073741824L, totalBytes=120L*1073741824L, remainingBytes=18L*1073741824L, percent=85.0, dailyAvgBytes=5153960755L, dailyAllowanceBytes=1610612736L, exhaustDate="2026-12-27", expireDate="2027-01-01" },
+                new { name="备用订阅", active=false, usedBytes=12L*1073741824L, totalBytes=50L*1073741824L, remainingBytes=38L*1073741824L, percent=24.0, dailyAvgBytes=536870912L, dailyAllowanceBytes=2147483648L, exhaustDate="", expireDate="2027-02-15" }
+            },
+            rankings=new [] {
+                new { name="Antigravity", raw="Antigravity", d=820000000L, u=95000000L, total=915000000L, bill=1098000000L, mult=1.2, share=0.568 },
+                new { name="Chrome", raw="Chrome", d=410000000L, u=45000000L, total=455000000L, bill=455000000L, mult=1.0, share=0.282 },
+                new { name="Steam", raw="Steam", d=220000000L, u=20612736L, total=240612736L, bill=367000000L, mult=1.5, share=0.150 }
+            },
+            subscriptions=new [] { "主订阅 120G", "备用订阅" }
+        });
+        panel.ApplyReport(new JavaScriptSerializer().Deserialize<MeterReport>(reportJson));
+        Application.DoEvents();
+        RenderShot(this,"traffic-light");
+        Theme.SetDark(true);App.GetMethod("ApplyTheme",Flags).Invoke(this,null);
+        Application.DoEvents();
+        RenderShot(this,"traffic-dark");
+        Theme.SetDark(false);App.GetMethod("ApplyTheme",Flags).Invoke(this,null);
         var menu=Read<ContextMenuStrip>("tray");
         menu.Show(new Point(-30000,-30000));menu.Items[0].Select();RenderShot(menu,"tray");menu.Close();
-        Console.WriteLine("Size, tab, filter, live update and scroll checks passed.");
+        Console.WriteLine("Size, tab, filter, live update, traffic ledger and scroll checks passed.");
     }
     [STAThread]
     public static void Main(string[] args){
@@ -121,6 +148,7 @@ class Preview : RouteTray {
             using(var d=Sheet.Settings(output,@"Software\Example\Missing")){Open(d);RenderShot(d,"settings");}
             using(var d=Sheet.Note("导入全局覆写","在 Clash Party 中导入本地文件 MihomoAIRoute.js。\r\n启用全局覆写并重新应用配置，监测将自动开始。","打开目录",true)){Open(d);RenderShot(d,"note");}
             using(var d=Sheet.Details("日本 · 东京 01","JP","入选","1","85 ms","2080 ms","1860 / 1982 / 2150 ms","三轮通过")){Open(d);RenderShot(d,"details");}
+            using(var d=new TrafficSettingsSheet(new MeterSettings(), new[]{"主订阅 120G","备用订阅"})){Open(d);RenderShot(d,"traffic-settings");}
         }catch(Exception ex){Console.Error.WriteLine(ex);Environment.ExitCode=1;}
     }
 }

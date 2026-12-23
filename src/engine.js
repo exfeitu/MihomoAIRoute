@@ -12,6 +12,7 @@ const {
   rollback,
 } = require("./party");
 const { scan } = require("./probe");
+const { TrafficMeter } = require("./meter");
 const errors = {
   inactive: "未选中绑定订阅，监测暂停",
   unbound: "请先导入并全局启用生成的覆写，或检查覆写是否已被修改",
@@ -146,11 +147,94 @@ async function run(opts, command, send) {
     }
   }
   if (command !== "watch") return tick(command);
+
+  // Port-to-process resolver via parent WinForms host over stdio IPC
+  let nextPortReq = 1;
+  const portWaiters = new Map();
+  const resolvePorts = (payload) =>
+    new Promise((resolve) => {
+      const reqId = nextPortReq++;
+      const timer = setTimeout(() => {
+        portWaiters.delete(reqId);
+        resolve(null);
+      }, 250);
+      portWaiters.set(reqId, (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      });
+      send({ type: "resolve_ports", reqId, tcp: payload.tcp, udp: payload.udp });
+    });
+
+  const meter = new TrafficMeter({
+    home: opts.home,
+    party: opts.party,
+    emit: send,
+    resolvePorts,
+  });
+  meter.start();
+
+  const shutdown = () => {
+    closing = true;
+    meter.stop();
+    if (!busy) process.exit();
+  };
+
   const input = readline.createInterface({ input: process.stdin });
-  input.on("line", (cmd) => {
+  input.on("line", (line) => {
+    const cmd = line.trim();
+    if (!cmd) return;
+    if (cmd.startsWith("{")) {
+      try {
+        const msg = JSON.parse(cmd);
+        if (msg.cmd === "ports_resolved" && portWaiters.has(msg.reqId)) {
+          const fn = portWaiters.get(msg.reqId);
+          portWaiters.delete(msg.reqId);
+          fn(msg);
+          return;
+        }
+        if (msg.cmd === "meter_query") {
+          const data = meter.query(msg.params || {});
+          send({ type: "meter_report", reqId: msg.reqId, data });
+          return;
+        }
+        if (msg.cmd === "meter_export_csv") {
+          try {
+            const csv = meter.exportCsv(msg.params || {});
+            fs.writeFileSync(msg.path, csv, "utf8");
+            send({ type: "meter_csv", reqId: msg.reqId, ok: true, path: msg.path });
+          } catch (err) {
+            send({
+              type: "meter_csv",
+              reqId: msg.reqId,
+              ok: false,
+              error: err.message,
+            });
+          }
+          return;
+        }
+        if (msg.cmd === "meter_settings_get") {
+          send({
+            type: "meter_settings",
+            reqId: msg.reqId,
+            settings: meter.settings,
+          });
+          return;
+        }
+        if (msg.cmd === "meter_settings_set") {
+          const saved = meter.updateSettings(msg.settings || {});
+          send({ type: "meter_settings", reqId: msg.reqId, settings: saved });
+          return;
+        }
+        if (msg.cmd === "route_recheck") {
+          backoff = 0;
+          tick();
+          return;
+        }
+      } catch {}
+      return;
+    }
     if (cmd === "quit") {
-      closing = true;
-      if (!busy) process.exit();
+      shutdown();
       return;
     }
     if (cmd === "pause") {
@@ -164,12 +248,17 @@ async function run(opts, command, send) {
       tick();
       return;
     }
+    if (cmd === "meter_pause") {
+      meter.pause();
+      return;
+    }
+    if (cmd === "meter_resume") {
+      meter.resume();
+      return;
+    }
     if (!paused && ["top", "full"].includes(cmd)) tick(cmd);
   });
-  input.on("close", () => {
-    closing = true;
-    if (!busy) process.exit();
-  });
+  input.on("close", shutdown);
   setInterval(() => tick(), 60000);
   await tick();
 }

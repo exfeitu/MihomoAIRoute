@@ -1,0 +1,376 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const { DatabaseSync } = require("node:sqlite");
+const {
+  identifyApp,
+  normalizeDomain,
+  parseMultiplier,
+  cleanLabel,
+  classifyRoute,
+  TrafficCounter,
+} = require("../src/meter");
+const {
+  openDb,
+  migrateLegacy,
+  flushPending,
+  pruneDb,
+  queryReport,
+  buildCsv,
+  localDay,
+} = require("../src/meter_db");
+const {
+  sanitizeSettings,
+  computeBudgets,
+  AlertEngine,
+} = require("../src/meter_alerts");
+
+test("app identification covers Antigravity, Codex, ChatGPT, browsers, Steam", () => {
+  assert.equal(identifyApp("C:\\Program Files\\Antigravity\\Antigravity.exe"), "Antigravity");
+  assert.equal(identifyApp("C:\\Users\\a\\AppData\\Local\\Codex\\codex.exe"), "Codex");
+  assert.equal(identifyApp("C:\\Program Files\\ChatGPT\\ChatGPT.exe"), "ChatGPT");
+  assert.equal(identifyApp("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"), "Chrome");
+  assert.equal(identifyApp("C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"), "Edge");
+  assert.equal(identifyApp("C:\\Program Files\\Mozilla Firefox\\firefox.exe"), "Firefox");
+  assert.equal(identifyApp("F:\\Steam\\steam.exe"), "Steam");
+  assert.equal(identifyApp("F:\\Steam\\bin\\cef\\steamwebhelper.exe"), "Steam");
+  assert.equal(identifyApp("C:\\Tools\\custom_app.exe"), "custom_app");
+  assert.equal(identifyApp(""), "");
+});
+
+test("domain normalization and multiplier parsing", () => {
+  assert.equal(normalizeDomain("gemini.google.com"), "gemini.google.com");
+  assert.equal(normalizeDomain("aicode.googleapis.com"), "aicode.googleapis.com");
+  assert.equal(normalizeDomain("api.github.com"), "github.com");
+  assert.equal(normalizeDomain("sub.example.co.uk"), "example.co.uk");
+  assert.equal(normalizeDomain("1.2.3.4"), "无域名");
+  assert.equal(normalizeDomain(""), "无域名");
+
+  assert.equal(parseMultiplier("日本 01 [0.1x]"), 0.1);
+  assert.equal(parseMultiplier("香港 IPLC 2倍"), 2);
+  assert.equal(parseMultiplier("美国高速 1.5倍率"), 1.5);
+  assert.equal(parseMultiplier("新加坡 ×0.5"), 0.5);
+  assert.equal(parseMultiplier("普通日本节点"), 1.0);
+});
+
+test("label redaction removes URLs, IPs, emails, and long tokens", () => {
+  assert.ok(!cleanLabel("https://secret.example.com/sub?token=abc").includes("secret.example.com"));
+  assert.ok(!cleanLabel("node 192.168.1.55").includes("192.168.1.55"));
+  assert.ok(!cleanLabel("user@example.com").includes("user@example.com"));
+  assert.ok(!cleanLabel("prefix_" + "A".repeat(32)).includes("A".repeat(27)));
+});
+
+test("route classification separates proxy, direct, unassigned, policy group, and aliases", () => {
+  const aliases = new Map([["日本 01 备用显示", "日本 01"]]);
+  assert.deepEqual(classifyRoute({ chains: ["DIRECT"] }, aliases), {
+    kind: "direct",
+    node: "",
+    grp: "",
+  });
+  assert.deepEqual(classifyRoute({ chains: ["REJECT"] }, aliases), {
+    kind: "unassigned",
+    node: "",
+    grp: "",
+  });
+  assert.deepEqual(
+    classifyRoute({ chains: ["日本 01 备用显示", "Gemini·自动切换", "PROXY"] }, aliases),
+    {
+      kind: "proxy",
+      node: "日本 01",
+      grp: "Gemini·自动切换",
+    },
+  );
+});
+
+test("counter delta accounting, port lookup, direct separation, short-conn gap, sub switch, and core restart", async () => {
+  const c = new TrafficCounter();
+  const base = 1798034400; // aligned 5-min slot
+  const resolvePorts = async ({ tcp, udp }) => {
+    const out = { tcp: {}, udp: {} };
+    for (const [s, d] of tcp) {
+      if (s === 50001 && d === 7890) out.tcp["50001:7890"] = "C:\\Program Files\\Antigravity\\Antigravity.exe";
+    }
+    for (const s of udp) {
+      if (s === 60001) out.udp["60001"] = "F:\\Steam\\steam.exe";
+    }
+    return out;
+  };
+
+  // Sample 1: initial baseline (existing bytes before start should NOT be counted)
+  await c.sample(
+    {
+      downloadTotal: 10000,
+      uploadTotal: 2000,
+      connections: [
+        {
+          id: "c1",
+          download: 5000,
+          upload: 1000,
+          chains: ["日本 2x", "Gemini·自动切换"],
+          metadata: { network: "tcp", sourceIP: "127.0.0.1", sourcePort: 50001, inboundPort: 7890, host: "gemini.google.com" },
+        },
+        {
+          id: "c2",
+          download: 3000,
+          upload: 500,
+          chains: ["DIRECT"],
+          metadata: { network: "tcp", sourceIP: "127.0.0.1", sourcePort: 50002, inboundPort: 7890, host: "baidu.com" },
+        },
+      ],
+    },
+    "SubA",
+    base,
+    { resolvePorts },
+  );
+  assert.equal(c.drain().length, 0);
+
+  // Sample 2: c1 +1000 down / +200 up, c2 (direct) +500 down / +100 up, new UDP c3 +400 down / +50 up, plus 300B short-conn gap
+  await c.sample(
+    {
+      downloadTotal: 10000 + 1000 + 500 + 400 + 300,
+      uploadTotal: 2000 + 200 + 100 + 50,
+      connections: [
+        {
+          id: "c1",
+          download: 6000,
+          upload: 1200,
+          chains: ["日本 2x", "Gemini·自动切换"],
+          metadata: { network: "tcp", sourceIP: "127.0.0.1", sourcePort: 50001, inboundPort: 7890, host: "gemini.google.com" },
+        },
+        {
+          id: "c2",
+          download: 3500,
+          upload: 600,
+          chains: ["DIRECT"],
+          metadata: { network: "tcp", sourceIP: "127.0.0.1", sourcePort: 50002, inboundPort: 7890, host: "baidu.com" },
+        },
+        {
+          id: "c3",
+          download: 400,
+          upload: 50,
+          chains: ["美国 0.5x", "PROXY"],
+          metadata: { network: "udp", sourceIP: "127.0.0.1", sourcePort: 60001, inboundPort: 7890, host: "steampowered.com" },
+        },
+      ],
+    },
+    "SubA",
+    base + 1,
+    { resolvePorts },
+  );
+  c.settle("SubA", base + 1);
+  const rows = c.drain();
+  const c1Row = rows.find((r) => r.app === "Antigravity");
+  const c2Row = rows.find((r) => r.kind === "direct");
+  const c3Row = rows.find((r) => r.app === "Steam");
+  const gapRow = rows.find((r) => r.kind === "unassigned");
+
+  assert.equal(c1Row.d, 1000);
+  assert.equal(c1Row.u, 200);
+  assert.equal(c1Row.mult, 2);
+  assert.equal(c1Row.grp, "Gemini·自动切换");
+  assert.equal(c2Row.d, 500);
+  assert.equal(c2Row.u, 100);
+  assert.equal(c3Row.d, 400);
+  assert.equal(c3Row.u, 50);
+  assert.equal(c3Row.mult, 0.5);
+  assert.equal(gapRow.d, 300);
+
+  // Sample 3: Subscription switch to SubB
+  await c.sample(
+    {
+      downloadTotal: 12200 + 800,
+      uploadTotal: 2350 + 100,
+      connections: [
+        {
+          id: "c1",
+          download: 6800,
+          upload: 1300,
+          chains: ["日本 2x", "Gemini·自动切换"],
+          metadata: { network: "tcp", sourceIP: "127.0.0.1", sourcePort: 50001, inboundPort: 7890, host: "gemini.google.com" },
+        },
+      ],
+    },
+    "SubB",
+    base + 2,
+    { resolvePorts },
+  );
+  const switched = c.drain();
+  assert.equal(switched.length, 1);
+  assert.equal(switched[0].sub, "SubB");
+  assert.equal(switched[0].d, 800);
+
+  // Sample 4: Core restart (downloadTotal drops to 500) -> baseline resets, zero negative/spurious deltas
+  await c.sample(
+    {
+      downloadTotal: 500,
+      uploadTotal: 100,
+      connections: [
+        {
+          id: "c_new",
+          download: 500,
+          upload: 100,
+          chains: ["日本 2x", "PROXY"],
+          metadata: { host: "openai.com", processPath: "C:\\ChatGPT\\ChatGPT.exe" },
+        },
+      ],
+    },
+    "SubB",
+    base + 3,
+  );
+  assert.equal(c.drain().length, 0);
+  assert.equal(c.downSpeed, 0);
+});
+
+test("legacy SQLite migration, queryReport, CSV export, and retention pruning", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "meter-test-"));
+  let db = null;
+  t.after(() => {
+    if (db) try { db.close(); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  // Create legacy ClashUsageMeter 10-column SQLite DB
+  const legacyPath = path.join(dir, "legacy.sqlite");
+  const ldb = new DatabaseSync(legacyPath);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const today = localDay(nowSec);
+  const oldDay = localDay(nowSec - 120 * 86400);
+  const slot = Math.floor(nowSec / 300) * 300;
+  ldb.exec(`
+    CREATE TABLE usage(day TEXT, slot INTEGER, sub TEXT, kind TEXT, app TEXT, host TEXT, node TEXT, mult REAL, d INTEGER, u INTEGER,
+      PRIMARY KEY(day, slot, sub, kind, app, host, node, mult)) WITHOUT ROWID;
+    CREATE TABLE coverage(day TEXT PRIMARY KEY, first INTEGER, last INTEGER, seconds INTEGER);
+    CREATE TABLE meta(k TEXT PRIMARY KEY, v INTEGER);
+  `);
+  ldb.prepare("INSERT INTO meta VALUES('since', ?)").run(nowSec - 10000);
+  ldb.prepare("INSERT INTO coverage VALUES(?, ?, ?, ?)").run(today, slot - 300, slot, 300);
+  ldb.prepare("INSERT INTO usage VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    today, slot, "MySub", "proxy", "Antigravity", "gemini.google.com", "JP 0.5x", 0.5, 2000000, 500000,
+  );
+  ldb.prepare("INSERT INTO usage VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    oldDay, slot - 120 * 86400, "MySub", "proxy", "Chrome", "example.com", "JP 1x", 1.0, 1000, 1000,
+  );
+  ldb.close();
+
+  db = openDb(path.join(dir, "meter.sqlite"));
+
+  const mig = migrateLegacy(db, legacyPath, { backupDir: path.join(dir, "backups") });
+  assert.equal(mig.migrated, true);
+  assert.equal(mig.rows, 2);
+  assert.ok(fs.existsSync(mig.backupFile));
+
+  // Idempotent second migration
+  const mig2 = migrateLegacy(db, legacyPath);
+  assert.equal(mig2.migrated, false);
+
+  // Add new record with policy group
+  flushPending(
+    db,
+    [
+      {
+        day: today,
+        slot,
+        sub: "MySub",
+        grp: "Gemini·自动切换",
+        kind: "proxy",
+        app: "Antigravity",
+        host: "aicode.googleapis.com",
+        node: "JP 0.5x",
+        mult: 0.5,
+        d: 1000000,
+        u: 200000,
+      },
+      {
+        day: today,
+        slot,
+        sub: "MySub",
+        grp: "",
+        kind: "direct",
+        app: "",
+        host: "",
+        node: "",
+        mult: 1.0,
+        d: 9000000,
+        u: 1000000,
+      },
+    ],
+    10,
+    nowSec,
+  );
+
+  // Prune records older than 90 days
+  pruneDb(db, 90, nowSec);
+  const remainingOld = db.prepare("SELECT count(*) c FROM usage WHERE day = ?").get(oldDay).c;
+  assert.equal(remainingOld, 0);
+
+  // Query report
+  const rep = queryReport(db, { fromSec: slot - 3600, toSec: slot + 3600, dim: "app" });
+  assert.equal(rep.summary.proxyD, 3000000);
+  assert.equal(rep.summary.proxyU, 700000);
+  assert.equal(rep.summary.proxyTotal, 3700000);
+  assert.equal(rep.summary.billTotal, 1850000); // 0.5x multiplier
+  assert.equal(rep.summary.directTotal, 10000000);
+  assert.equal(rep.rankings[0].name, "Antigravity");
+
+  // Reverse lookup: filter by node -> dim = app
+  const rev = queryReport(db, {
+    fromSec: slot - 3600,
+    toSec: slot + 3600,
+    dim: "app",
+    filters: { node: "JP 0.5x" },
+  });
+  assert.equal(rev.rankings.length, 1);
+  assert.equal(rev.rankings[0].name, "Antigravity");
+
+  // CSV export
+  const csv = buildCsv(db, { fromSec: slot - 3600, toSec: slot + 3600 });
+  assert.ok(csv.includes("Antigravity"));
+  assert.ok(csv.includes("Gemini·自动切换"));
+  assert.ok(!csv.includes("direct"));
+});
+
+test("budget prediction and threshold / burst / upload alerts", () => {
+  const GiB = 1024 * 1024 * 1024;
+  const MiB = 1024 * 1024;
+  const settings = sanitizeSettings({
+    alertsEnabled: true,
+    cooldownMinutes: 30,
+    quotaThresholds: [80, 90, 95],
+    appBurstMB: 100,
+    appBurstMinutes: 10,
+    uploadSpikeMB: 50,
+    uploadSpikeMinutes: 10,
+    subscriptions: {
+      My120G: { budgetGB: 120, resetDay: 1 },
+    },
+  });
+  const nowMs = new Date(2026, 11, 16, 12, 0, 0).getTime(); // 15.5 days into cycle
+  const budgets = computeBudgets(
+    [{ name: "My120G", used: 100 * GiB, total: 120 * GiB, expire: Math.floor(nowMs / 1000) + 20 * 86400 }],
+    "My120G",
+    settings,
+    null,
+    nowMs,
+  );
+  assert.equal(budgets.length, 1);
+  assert.ok(budgets[0].percent > 83 && budgets[0].percent < 84);
+  assert.ok(budgets[0].dailyAvgBytes > 5 * GiB);
+  assert.ok(budgets[0].dailyAllowanceBytes > 1 * GiB);
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(budgets[0].exhaustDate));
+
+  const alerts = new AlertEngine();
+  alerts.recordDelta("Steam", 120 * MiB, 60 * MiB, nowMs);
+  const fired = alerts.evaluate(budgets, settings, nowMs);
+  assert.equal(fired.length, 3); // 80% quota + app burst + upload spike
+  assert.ok(fired.some((a) => a.key.startsWith("quota:My120G:80")));
+  assert.ok(fired.some((a) => a.key === "app_burst:Steam"));
+  assert.ok(fired.some((a) => a.key === "upload_spike"));
+
+  // Cooldown prevents immediate duplicate alerts
+  assert.equal(alerts.evaluate(budgets, settings, nowMs + 60000).length, 0);
+
+  // Disabled alerts produce none
+  assert.equal(alerts.evaluate(budgets, { ...settings, alertsEnabled: false }, nowMs + 7200000).length, 0);
+});

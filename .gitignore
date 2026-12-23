@@ -11,6 +11,11 @@ build/ui/
 *.yaml
 *.yml
 *.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+meter_settings.json
+backups/
 state.json
 pending.json
 MihomoAIRoute.js
