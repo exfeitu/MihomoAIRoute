@@ -33,6 +33,25 @@ function file(dir, id, ext) {
   if (!/^[\w-]+$/.test(id)) throw Error("id");
   return path.join(dir, id + ext);
 }
+function detect(opts) {
+  const pf = yaml(opts.profiles);
+  const id = pf?.current;
+  const row = (pf?.items || []).find((x) => x && x.id === id);
+  if (!row) throw Error("setup");
+  const target = yaml(file(path.join(opts.party, "profiles"), id, ".yaml"));
+  const managed = new Set(["AI·避开港澳台", "Gemini·自动切换"]);
+  const groupNames = groups(target)
+    .map((g) => g && g.name)
+    .filter((n) => typeof n === "string" && n && !managed.has(n));
+  const suggested =
+    groupNames.find((n) => n === row.name) || groupNames[0] || "";
+  return {
+    id,
+    profileName: row.name || "",
+    groups: groupNames,
+    suggestedGroup: suggested,
+  };
+}
 function init(opts, core, group) {
   if (fs.existsSync(opts.db)) throw Error("exists");
   const pf = yaml(opts.profiles),
@@ -263,6 +282,7 @@ module.exports = {
   atomic,
   paths,
   json,
+  detect,
   init,
   snapshot,
   controller,

@@ -169,4 +169,47 @@ internal static class ProcessLookup {
         res["udp"] = udpOut;
         return res;
     }
+
+    internal static string[] FindMihomoExecutables() {
+        var found = new List<string>();
+        Action<string> add = p => {
+            if (!string.IsNullOrEmpty(p) && System.IO.File.Exists(p)) {
+                bool dup = false;
+                foreach (var x in found) if (string.Equals(x, p, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                if (!dup) found.Add(p);
+            }
+        };
+        try {
+            foreach (var proc in System.Diagnostics.Process.GetProcesses()) {
+                try {
+                    string name = proc.ProcessName ?? "";
+                    if (name.IndexOf("mihomo", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        string p = GetProcessPath((uint)proc.Id);
+                        if (!string.IsNullOrEmpty(p) && System.Text.RegularExpressions.Regex.IsMatch(System.IO.Path.GetFileName(p), @"^mihomo(?:-alpha|-smart)?\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) {
+                            add(p);
+                        }
+                    } else if (name.IndexOf("Clash Party", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        string p = GetProcessPath((uint)proc.Id);
+                        if (!string.IsNullOrEmpty(p)) {
+                            string dir = System.IO.Path.GetDirectoryName(p);
+                            if (!string.IsNullOrEmpty(dir)) {
+                                add(System.IO.Path.Combine(dir, @"resources\sidecar\mihomo.exe"));
+                                add(System.IO.Path.Combine(dir, @"resources\sidecar\mihomo-alpha.exe"));
+                                add(System.IO.Path.Combine(dir, @"resources\sidecar\mihomo-smart.exe"));
+                            }
+                        }
+                    }
+                } catch { } finally { proc.Dispose(); }
+            }
+        } catch { }
+
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        foreach (var guess in new[] {
+            System.IO.Path.Combine(local, @"Programs\Clash Party\resources\sidecar\mihomo.exe"),
+            System.IO.Path.Combine(pf, @"Clash Party\resources\sidecar\mihomo.exe"),
+            @"D:\Apps\Clash Party\resources\sidecar\mihomo.exe"
+        }) add(guess);
+        return found.ToArray();
+    }
 }

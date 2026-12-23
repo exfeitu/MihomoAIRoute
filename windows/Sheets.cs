@@ -97,62 +97,111 @@ internal class Sheet : Form {
 }
 
 internal sealed class BindSheet : Sheet {
-    readonly TextBox core=new TextBox(),group=new TextBox();
-    readonly Label error;
-    readonly Func<string,ProcessStartInfo> info;
-    internal BindSheet(Func<string,ProcessStartInfo> engine):base("绑定当前订阅",383,"生成覆写",true){
-        info=engine;
-        Theme.Label(this,"先在 Clash Party 中选中要监测的订阅，切换到规则模式。",Theme.Body,Theme.Quiet).SetBounds(26,62,428,28);
-        Theme.Label(this,"Mihomo 内核",Theme.Medium,Theme.Ink).SetBounds(26,104,428,24);
-        MakeField(core,134,334,"Mihomo 内核路径");
-        var browse=new PaperButton(this,"选择文件","outline","",PickCore);
-        browse.SetBounds(368,134,86,38);
-        Theme.Label(this,"策略组名",Theme.Medium,Theme.Ink).SetBounds(26,186,428,24);
-        MakeField(group,216,428,"订阅独有的策略组名");
-        Theme.Label(this,"填写该订阅独有的组名。与订阅名相同时可留空。",Theme.Small,Theme.Quiet).SetBounds(26,259,428,24);
-        error=Theme.Label(this,"",Theme.Small,Theme.Red);error.SetBounds(26,282,428,30);
-        confirm.DialogResult=DialogResult.None;
-        confirm.Click+=(s,e)=>CreateOverride();
-        ActiveControl=core;
+    class DetectResult {
+        public string profileName, suggestedGroup;
+        public string[] groups;
     }
-    void MakeField(TextBox box,int y,int width,string accessible){
-        var panel=new Panel{BackColor=Theme.Paper};
-        Controls.Add(panel);panel.SetBounds(inset,y,width,38);
-        panel.Paint+=(s,e)=>{
-            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            Theme.Box(e.Graphics,panel.ClientRectangle,8,Theme.Surface,box.Focused?Theme.Clay:Theme.Line);
-        };
-        panel.Controls.Add(box);box.SetBounds(11,9,width-22,22);
-        box.BorderStyle=BorderStyle.None;box.BackColor=Theme.Surface;box.ForeColor=Theme.Ink;
-        box.AccessibleName=accessible;
-        box.GotFocus+=(s,e)=>panel.Invalidate();
-        box.LostFocus+=(s,e)=>panel.Invalidate();
+    readonly ComboBox core = new ComboBox(), group = new ComboBox();
+    readonly Label subInfo, error;
+    readonly Func<string, ProcessStartInfo> info;
+    internal BindSheet(Func<string, ProcessStartInfo> engine) : base("绑定当前订阅", 412, "生成覆写", true) {
+        info = engine;
+        if (CancelButton is Control) {
+            var c = (Control)CancelButton;
+            c.Text = "暂不绑定";
+            c.SetBounds(244, 412 - 64, 96, 38);
+        }
+        subInfo = Theme.Label(this, "自动识别 Clash Party 当前正在使用的订阅与 Mihomo 内核。", Theme.Body, Theme.Quiet);
+        subInfo.SetBounds(26, 60, 428, 28);
+
+        Theme.Label(this, "Mihomo 内核（已自动识别运行中的进程）", Theme.Medium, Theme.Ink).SetBounds(26, 98, 428, 24);
+        core.DropDownStyle = ComboBoxStyle.DropDown;
+        core.Font = Theme.Small;
+        core.BackColor = Theme.Surface;
+        core.ForeColor = Theme.Ink;
+        core.AccessibleName = "Mihomo 内核路径";
+        core.SetBounds(26, 128, 332, 32);
+        Controls.Add(core);
+        var browse = new PaperButton(this, "选择文件", "outline", "", PickCore);
+        browse.SetBounds(366, 124, 88, 34);
+
+        Theme.Label(this, "当前订阅策略组（自动读取在用订阅）", Theme.Medium, Theme.Ink).SetBounds(26, 178, 428, 24);
+        group.DropDownStyle = ComboBoxStyle.DropDown;
+        group.Font = Theme.Body;
+        group.BackColor = Theme.Surface;
+        group.ForeColor = Theme.Ink;
+        group.AccessibleName = "订阅独有的策略组名";
+        group.SetBounds(26, 208, 332, 32);
+        Controls.Add(group);
+        var rescan = new PaperButton(this, "重新识别", "outline", "", AutoDetect);
+        rescan.SetBounds(366, 204, 88, 34);
+
+        Theme.Label(this, "留空将默认使用当前订阅同名组；若仅需流量统计可点“暂不绑定”。", Theme.Small, Theme.Quiet).SetBounds(26, 252, 428, 38);
+        error = Theme.Label(this, "", Theme.Small, Theme.Red); error.SetBounds(26, 294, 428, 34);
+        confirm.DialogResult = DialogResult.None;
+        confirm.Click += (s, e) => CreateOverride();
+        if (info != null) AutoDetect();
+        ActiveControl = core;
     }
-    void PickCore(){
-        using(var picker=new OpenFileDialog()){
-            picker.Title="选择 Clash Party 的 Mihomo 内核";
-            picker.Filter="Mihomo|mihomo.exe;mihomo-alpha.exe;mihomo-smart.exe";
-            if(picker.ShowDialog(this)==DialogResult.OK)core.Text=picker.FileName;
+    void AutoDetect() {
+        error.Text = "";
+        core.Items.Clear();
+        var cores = ProcessLookup.FindMihomoExecutables();
+        foreach (var c in cores) core.Items.Add(c);
+        if (core.Items.Count > 0) core.SelectedIndex = 0;
+
+        group.Items.Clear();
+        if (info == null) return;
+        try {
+            using (var proc = Process.Start(info("detect"))) {
+                string output = proc.StandardOutput.ReadToEnd(); proc.WaitForExit();
+                if (proc.ExitCode == 0 && !string.IsNullOrEmpty(output)) {
+                    var res = new JavaScriptSerializer().Deserialize<DetectResult>(output);
+                    if (res != null) {
+                        if (!string.IsNullOrEmpty(res.profileName)) {
+                            subInfo.Text = "当前在用订阅：" + res.profileName;
+                            subInfo.ForeColor = Theme.Green;
+                        }
+                        if (res.groups != null) {
+                            foreach (var g in res.groups) group.Items.Add(g);
+                        }
+                        if (!string.IsNullOrEmpty(res.suggestedGroup)) {
+                            int idx = group.Items.IndexOf(res.suggestedGroup);
+                            if (idx >= 0) group.SelectedIndex = idx;
+                            else group.Text = res.suggestedGroup;
+                        } else if (group.Items.Count > 0) {
+                            group.SelectedIndex = 0;
+                        }
+                    }
+                }
+            }
+        } catch { }
+    }
+    void PickCore() {
+        using (var picker = new OpenFileDialog()) {
+            picker.Title = "选择 Clash Party 的 Mihomo 内核";
+            picker.Filter = "Mihomo|mihomo.exe;mihomo-alpha.exe;mihomo-smart.exe";
+            if (picker.ShowDialog(this) == DialogResult.OK) core.Text = picker.FileName;
         }
     }
-    void CreateOverride(){
-        var exe=core.Text.Trim();
-        if(!File.Exists(exe)||!Path.IsPathRooted(exe)||!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(exe),@"^mihomo(?:-alpha|-smart)?\.exe$",System.Text.RegularExpressions.RegexOptions.IgnoreCase)){
-            error.Text="请选择 Clash Party 目录下的 Mihomo 内核。";core.Focus();return;
+    void CreateOverride() {
+        var exe = core.Text.Trim();
+        if (!File.Exists(exe) || !Path.IsPathRooted(exe) || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(exe), @"^mihomo(?:-alpha|-smart)?\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) {
+            error.Text = "未检测到 Mihomo 内核，请先启动 Clash Party 后点“重新识别”，或手动选择文件。"; core.Focus(); return;
         }
-        var name=group.Text.Trim();
-        if(name.Contains("\"")||name.EndsWith("\\")){error.Text="请检查策略组名中的引号或末尾反斜杠。";group.Focus();return;}
-        using(var proc=Process.Start(info("init \""+exe+"\" \""+name+"\""))){
-            string result=proc.StandardOutput.ReadToEnd();proc.WaitForExit();
-            if(proc.ExitCode!=0){
-                error.Text="绑定失败，请检查当前订阅和策略组名。";
-                try{
-                    var response=new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,string>>(result);
-                    if(response.ContainsKey("message"))error.Text=response["message"];
-                }catch(ArgumentException){}catch(InvalidOperationException){}
+        var name = group.Text.Trim();
+        if (name.Contains("\"") || name.EndsWith("\\")) { error.Text = "请检查策略组名中的引号或末尾反斜杠。"; group.Focus(); return; }
+        using (var proc = Process.Start(info("init \"" + exe + "\" \"" + name + "\""))) {
+            string result = proc.StandardOutput.ReadToEnd(); proc.WaitForExit();
+            if (proc.ExitCode != 0) {
+                error.Text = "绑定失败，请检查当前订阅和策略组名。";
+                try {
+                    var response = new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string, string>>(result);
+                    if (response.ContainsKey("message")) error.Text = response["message"];
+                } catch (ArgumentException) { } catch (InvalidOperationException) { }
                 return;
             }
         }
-        DialogResult=DialogResult.OK;
+        DialogResult = DialogResult.OK;
     }
 }

@@ -4,6 +4,7 @@ const readline = require("node:readline");
 const { jobs, merge, safeLabel } = require("./plan");
 const {
   paths,
+  detect,
   init,
   snapshot,
   json,
@@ -266,13 +267,17 @@ async function cli() {
   const [command, core, group] = process.argv.slice(2);
   if (
     process.platform !== "win32" ||
-    !["watch", "full", "top", "init", "check"].includes(command)
+    !["watch", "full", "top", "init", "check", "detect"].includes(command)
   )
     throw Error("setup");
   const home =
     process.env.MIHOMO_AI_ROUTE_HOME ||
     path.join(path.dirname(path.resolve(process.argv[1])), "data");
   const opts = paths(home, path.join(process.env.APPDATA, "mihomo-party"));
+  if (command === "detect") {
+    console.log(JSON.stringify(detect(opts)));
+    return;
+  }
   fs.mkdirSync(home, { recursive: true });
   const lock = path.join(home, "running.lock");
   if (fs.existsSync(lock)) {
