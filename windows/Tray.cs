@@ -71,7 +71,7 @@ class RouteTray : Form {
     MeterStatus meterStatus = new MeterStatus();
     MeterSettings meterSettings = new MeterSettings();
     Process child;
-    bool exitRequested, paused, stopped, meterPaused, silentStart;
+    bool exitRequested, paused, stopped, meterPaused, silentStart, userPickedTab;
     int activePage; // 0 = nodes, 1 = history, 2 = traffic
     int mode;
     int nextReqId = 1;
@@ -103,9 +103,9 @@ class RouteTray : Form {
         gem = Theme.Label(this, "—", Theme.Em, Theme.Ink);
         ai = Theme.Label(this, "—", Theme.Em, Theme.Ink);
 
-        nodes = new PaperButton(this, "节点排名", "tab", "", () => SelectTab(0));
-        records = new PaperButton(this, "检测历史", "tab", "", () => SelectTab(1));
-        traffic = new PaperButton(this, "流量统计", "tab", "", () => SelectTab(2));
+        nodes = new PaperButton(this, "节点排名", "tab", "", () => { userPickedTab = true; SelectTab(0); });
+        records = new PaperButton(this, "检测历史", "tab", "", () => { userPickedTab = true; SelectTab(1); });
+        traffic = new PaperButton(this, "流量统计", "tab", "", () => { userPickedTab = true; SelectTab(2); });
         nodes.Active = true;
         filter = new PaperButton(this, modes[0], "outline", "down", () => filters.Show(filter, new Point(0, filter.Height + 3)));
         for (int i = 0; i < modes.Length; i++) {
@@ -617,6 +617,9 @@ class RouteTray : Form {
         hint.SetToolTip(pause, (paused ? "继续" : "暂停") + "监测");
         hint.SetToolTip(gem, gem.Text); hint.SetToolTip(ai, ai.Text);
         RenderRows(false);
+        if (child != null && !userPickedTab && activePage == 0 && u.rows == null && !u.busy) {
+            SelectTab(2);
+        }
         Invalidate();
     }
 
