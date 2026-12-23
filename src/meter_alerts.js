@@ -7,7 +7,7 @@ const MiB = 1024 * 1024;
 
 const DEFAULT_SETTINGS = {
   retentionDays: 90,
-  alertsEnabled: true,
+  alertsEnabled: false,
   cooldownMinutes: 30,
   quotaThresholds: [80, 90, 95],
   appBurstMB: 500,

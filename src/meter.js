@@ -639,10 +639,6 @@ class TrafficMeter {
       nowSec * 1000,
     );
     const activeBudget = budgets.find((b) => b.active) || budgets[0] || null;
-    const triggered = this.alerts.evaluate(budgets, this.settings, nowSec * 1000);
-    for (const alert of triggered) {
-      this.emit({ type: "meter_alert", alert });
-    }
 
     this.emit({
       type: "meter_status",

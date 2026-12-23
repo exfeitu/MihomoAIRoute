@@ -10,63 +10,36 @@ internal sealed class MeterSubSetting {
 
 internal sealed class MeterSettings {
     public int retentionDays = 90;
-    public bool alertsEnabled = true;
-    public int cooldownMinutes = 30;
-    public int[] quotaThresholds = new[] { 80, 90, 95 };
-    public int appBurstMB = 500;
-    public int appBurstMinutes = 10;
-    public int uploadSpikeMB = 200;
-    public int uploadSpikeMinutes = 10;
+    public bool alertsEnabled = false;
     public bool darkMode = false;
     public bool autoRefresh = true;
     public Dictionary<string, MeterSubSetting> subscriptions = new Dictionary<string, MeterSubSetting>();
 }
 
 internal sealed class TrafficSettingsSheet : Sheet {
-    readonly TextBox retentionBox = new TextBox(), cooldownBox = new TextBox(), thresholdsBox = new TextBox();
-    readonly TextBox appBurstBox = new TextBox(), appWinBox = new TextBox();
-    readonly TextBox uploadSpikeBox = new TextBox(), uploadWinBox = new TextBox();
+    readonly TextBox retentionBox = new TextBox();
     readonly PaperSelect subSelect;
     readonly TextBox subBudgetBox = new TextBox(), subResetBox = new TextBox();
-    readonly PaperButton alertsToggle;
     readonly MeterSettings working;
     string currentSub = "";
 
     internal MeterSettings Result { get { return working; } }
 
-    internal TrafficSettingsSheet(MeterSettings current, string[] knownSubs) : base("流量统计与提醒设置", 560, "保存", true) {
+    internal TrafficSettingsSheet(MeterSettings current, string[] knownSubs) : base("流量统计与预算设置", 360, "保存", true) {
         working = Clone(current);
-        ClientSize = new Size(520, 560);
-        confirm.SetBounds(390, 496, 104, 38);
-        if (CancelButton is Control) ((Control)CancelButton).SetBounds(298, 496, 82, 38);
+        ClientSize = new Size(500, 360);
+        confirm.SetBounds(370, 296, 104, 38);
+        if (CancelButton is Control) ((Control)CancelButton).SetBounds(278, 296, 82, 38);
 
-        int y = 66;
-        alertsToggle = new PaperButton(this, "开启 Windows 异常与额度提醒", "outline", "", () => {
-            alertsToggle.Active = !alertsToggle.Active;
-            working.alertsEnabled = alertsToggle.Active;
-        });
-        alertsToggle.AccessibleRole = AccessibleRole.CheckButton;
-        alertsToggle.Active = working.alertsEnabled;
-        alertsToggle.SetBounds(inset, y, 468, 40);
+        int y = 68;
+        RowInput("数据保留天数 (7-3650)", retentionBox, working.retentionDays.ToString(), y, 120);
 
-        y += 52;
-        RowInput("数据保留天数 (7-3650)", retentionBox, working.retentionDays.ToString(), y, 110);
-        y += 40;
-        RowInput("提醒冷却时间 (分钟)", cooldownBox, working.cooldownMinutes.ToString(), y, 110);
-        y += 40;
-        RowInput("额度提醒阈值 (%, 逗号分隔)", thresholdsBox,
-            working.quotaThresholds != null ? string.Join(",", working.quotaThresholds) : "80,90,95", y, 150);
-        y += 40;
-        RowPair("单应用突增提醒 (MiB / 分钟)", appBurstBox, working.appBurstMB.ToString(), appWinBox, working.appBurstMinutes.ToString(), y);
-        y += 40;
-        RowPair("异常上传提醒 (MiB / 分钟)", uploadSpikeBox, working.uploadSpikeMB.ToString(), uploadWinBox, working.uploadSpikeMinutes.ToString(), y);
-
-        y += 48;
-        Theme.Label(this, "订阅月度预算与重置日（留空则自动读取服务商信息）", Theme.Medium, Theme.Ink).SetBounds(inset, y, 468, 24);
-        y += 30;
+        y += 50;
+        Theme.Label(this, "订阅月度预算与重置日（留空则自动读取服务商信息）", Theme.Medium, Theme.Ink).SetBounds(inset, y, 448, 24);
+        y += 32;
         Theme.Label(this, "选择订阅", Theme.Small, Theme.Quiet).SetBounds(inset, y, 120, 32);
         subSelect = new PaperSelect(this, "暂无订阅");
-        subSelect.SetBounds(170, y, 324, 32);
+        subSelect.SetBounds(160, y, 314, 32);
 
         var subList = new List<string>();
         if (knownSubs != null) {
@@ -80,9 +53,9 @@ internal sealed class TrafficSettingsSheet : Sheet {
             }
         }
 
-        y += 42;
+        y += 44;
         RowInput("月度预算 (GiB)", subBudgetBox, "", y, 120);
-        y += 40;
+        y += 42;
         RowInput("每月重置日 (1-31)", subResetBox, "", y, 120);
 
         subSelect.SelectionChanged = val => {
@@ -98,9 +71,6 @@ internal sealed class TrafficSettingsSheet : Sheet {
             subSelect.Enabled = subBudgetBox.Enabled = subResetBox.Enabled = false;
         }
 
-        y += 42;
-        Theme.Label(this, "提示：提醒默认仅发送 Windows 通知，不会自动阻断网络或切换节点。", Theme.Tiny, Theme.Quiet).SetBounds(inset, y, 468, 24);
-
         confirm.DialogResult = DialogResult.None;
         confirm.Click += (s, e) => SaveAndClose();
     }
@@ -109,13 +79,7 @@ internal sealed class TrafficSettingsSheet : Sheet {
         var c = new MeterSettings();
         if (src == null) return c;
         c.retentionDays = src.retentionDays;
-        c.alertsEnabled = src.alertsEnabled;
-        c.cooldownMinutes = src.cooldownMinutes;
-        c.quotaThresholds = src.quotaThresholds != null ? (int[])src.quotaThresholds.Clone() : new[] { 80, 90, 95 };
-        c.appBurstMB = src.appBurstMB;
-        c.appBurstMinutes = src.appBurstMinutes;
-        c.uploadSpikeMB = src.uploadSpikeMB;
-        c.uploadSpikeMinutes = src.uploadSpikeMinutes;
+        c.alertsEnabled = false;
         c.darkMode = src.darkMode;
         c.autoRefresh = src.autoRefresh;
         c.subscriptions = new Dictionary<string, MeterSubSetting>();
@@ -131,17 +95,8 @@ internal sealed class TrafficSettingsSheet : Sheet {
     }
 
     void RowInput(string label, TextBox box, string initial, int y, int boxWidth) {
-        Theme.Label(this, label, Theme.Small, Theme.Quiet).SetBounds(inset, y, 300, 30);
-        MakeBox(box, 520 - inset - boxWidth, y, boxWidth, initial);
-    }
-
-    void RowPair(string label, TextBox box1, string val1, TextBox box2, string val2, int y) {
-        Theme.Label(this, label, Theme.Small, Theme.Quiet).SetBounds(inset, y, 270, 30);
-        MakeBox(box1, 314, y, 84, val1);
-        var sep = Theme.Label(this, "/", Theme.Small, Theme.Quiet);
-        sep.TextAlign = ContentAlignment.MiddleCenter;
-        sep.SetBounds(400, y, 16, 30);
-        MakeBox(box2, 418, y, 76, val2);
+        Theme.Label(this, label, Theme.Small, Theme.Quiet).SetBounds(inset, y, 280, 32);
+        MakeBox(box, 500 - inset - boxWidth, y, boxWidth, initial);
     }
 
     void MakeBox(TextBox box, int x, int y, int width, string initial) {
@@ -150,10 +105,10 @@ internal sealed class TrafficSettingsSheet : Sheet {
         panel.SetBounds(x, y, width, 32);
         panel.Paint += (s, e) => {
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            Theme.Box(e.Graphics, panel.ClientRectangle, 6, Theme.Surface, box.Focused ? Theme.Clay : Theme.Line);
+            Theme.Box(e.Graphics, panel.ClientRectangle, 8, Theme.Surface, box.Focused ? Theme.Clay : Theme.Line);
         };
         panel.Controls.Add(box);
-        box.SetBounds(8, 6, width - 16, 20);
+        box.SetBounds(10, 6, width - 20, 20);
         box.BorderStyle = BorderStyle.None;
         box.BackColor = Theme.Surface;
         box.ForeColor = Theme.Ink;
@@ -191,18 +146,7 @@ internal sealed class TrafficSettingsSheet : Sheet {
         SaveCurrentSub();
         int n;
         if (int.TryParse(retentionBox.Text.Trim(), out n)) working.retentionDays = Math.Max(7, Math.Min(3650, n));
-        if (int.TryParse(cooldownBox.Text.Trim(), out n)) working.cooldownMinutes = Math.Max(1, Math.Min(1440, n));
-        if (int.TryParse(appBurstBox.Text.Trim(), out n)) working.appBurstMB = Math.Max(0, n);
-        if (int.TryParse(appWinBox.Text.Trim(), out n)) working.appBurstMinutes = Math.Max(1, Math.Min(120, n));
-        if (int.TryParse(uploadSpikeBox.Text.Trim(), out n)) working.uploadSpikeMB = Math.Max(0, n);
-        if (int.TryParse(uploadWinBox.Text.Trim(), out n)) working.uploadSpikeMinutes = Math.Max(1, Math.Min(120, n));
-
-        var ths = new List<int>();
-        foreach (var part in thresholdsBox.Text.Split(new[] { ',', '，', ' ' }, StringSplitOptions.RemoveEmptyEntries)) {
-            if (int.TryParse(part.Trim(), out n) && n > 0 && n <= 100 && !ths.Contains(n)) ths.Add(n);
-        }
-        ths.Sort();
-        if (ths.Count > 0) working.quotaThresholds = ths.ToArray();
+        working.alertsEnabled = false;
         DialogResult = DialogResult.OK;
         Close();
     }

@@ -482,16 +482,6 @@ class RouteTray : Form {
                 }
                 return;
             }
-            if (line.IndexOf("\"type\":\"meter_alert\"", StringComparison.Ordinal) >= 0) {
-                var env = json.Deserialize<MeterAlertEnvelope>(line);
-                if (env != null && env.alert != null) {
-                    BeginInvoke((Action)(() => {
-                        ToolTipIcon tipIcon = env.alert.level == "error" ? ToolTipIcon.Error : ToolTipIcon.Warning;
-                        icon.ShowBalloonTip(6000, env.alert.title ?? "流量提醒", env.alert.body ?? "", tipIcon);
-                    }));
-                }
-                return;
-            }
             if (line.IndexOf("\"type\":\"meter_csv\"", StringComparison.Ordinal) >= 0) {
                 var env = json.Deserialize<MeterCsvEnvelope>(line);
                 if (env != null) {
