@@ -22,10 +22,15 @@ Add-Type -AssemblyName System.Drawing
 $bmp = New-Object Drawing.Bitmap 64,64
 $canvas = [Drawing.Graphics]::FromImage($bmp)
 $canvas.SmoothingMode = 'AntiAlias'
-$canvas.FillEllipse([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(11,55,78)),1,1,62,62)
-$pen = [Drawing.Pen]::new([Drawing.Color]::Aquamarine,6)
-$canvas.DrawLines($pen,[Drawing.Point[]]@([Drawing.Point]::new(13,41),[Drawing.Point]::new(28,23),[Drawing.Point]::new(39,36),[Drawing.Point]::new(51,21)))
-$canvas.FillEllipse([Drawing.Brushes]::White,44,14,14,14)
+$canvas.FillEllipse([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(174,72,41)),1,1,62,62)
+$pen = [Drawing.Pen]::new([Drawing.Color]::FloralWhite,5)
+$pen.LineJoin = 'Round'
+$canvas.DrawLines($pen,[Drawing.Point[]]@([Drawing.Point]::new(14,32),[Drawing.Point]::new(26,32),[Drawing.Point]::new(39,18),[Drawing.Point]::new(48,18)))
+$canvas.DrawLines($pen,[Drawing.Point[]]@([Drawing.Point]::new(26,32),[Drawing.Point]::new(39,46),[Drawing.Point]::new(48,46)))
+$canvas.FillEllipse([Drawing.Brushes]::FloralWhite,9,27,10,10)
+$canvas.FillEllipse([Drawing.Brushes]::FloralWhite,43,13,10,10)
+$canvas.FillEllipse([Drawing.Brushes]::FloralWhite,43,41,10,10)
+$pen.Dispose()
 $ico=[Drawing.Icon]::FromHandle($bmp.GetHicon())
 $stream = [IO.File]::Create("$dist\app.ico")
 $ico.Save($stream)
@@ -33,6 +38,18 @@ $stream.Dispose()
 $canvas.Dispose()
 $bmp.Dispose()
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /optimize+ /nowarn:0649 /win32icon:dist\app.ico /out:dist\MihomoAIRoute.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll,Microsoft.VisualBasic.dll .\windows\Tray.cs
+$appVersion = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
+if ($appVersion -notmatch '^\d+\.\d+\.\d+$') {throw 'Expected major.minor.patch'}
+$metadata = Join-Path $dist 'Version.cs'
+@"
+[assembly: System.Reflection.AssemblyProduct("Mihomo AI Route")]
+[assembly: System.Reflection.AssemblyVersion("$appVersion.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("$appVersion")]
+"@ | Set-Content -LiteralPath $metadata -Encoding UTF8
+try {
+    & $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /optimize+ /nowarn:0649 /win32icon:dist\app.ico /out:dist\MihomoAIRoute.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll .\windows\*.cs $metadata
+} finally {
+    Remove-Item -LiteralPath $metadata
+}
 if($LASTEXITCODE) {throw 'C# compilation failed'}
 Remove-Item -LiteralPath "$dist\app.ico"
