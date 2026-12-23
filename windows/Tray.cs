@@ -391,7 +391,8 @@ class RouteTray : Form {
 
     bool TryAutoBind() {
         try {
-            var cores = ProcessLookup.FindMihomoExecutables();
+            var running = ProcessLookup.FindRunningMihomo();
+            var cores = running.Length > 0 ? running : ProcessLookup.FindMihomoExecutables();
             if (cores.Length != 1) return false;
             using (var proc = Process.Start(Info("detect"))) {
                 string output = proc.StandardOutput.ReadToEnd(); proc.WaitForExit();

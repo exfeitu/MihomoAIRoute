@@ -170,8 +170,29 @@ internal static class ProcessLookup {
         return res;
     }
 
-    internal static string[] FindMihomoExecutables() {
+    internal static string[] FindRunningMihomo() {
         var found = new List<string>();
+        try {
+            foreach (var proc in System.Diagnostics.Process.GetProcesses()) {
+                try {
+                    string name = proc.ProcessName ?? "";
+                    if (name.IndexOf("mihomo", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        string p = GetProcessPath((uint)proc.Id);
+                        if (!string.IsNullOrEmpty(p) && System.IO.File.Exists(p) &&
+                            System.Text.RegularExpressions.Regex.IsMatch(System.IO.Path.GetFileName(p), @"^mihomo(?:-alpha|-smart)?\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) {
+                            bool dup = false;
+                            foreach (var x in found) if (string.Equals(x, p, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                            if (!dup) found.Add(p);
+                        }
+                    }
+                } catch { } finally { proc.Dispose(); }
+            }
+        } catch { }
+        return found.ToArray();
+    }
+
+    internal static string[] FindMihomoExecutables() {
+        var found = new List<string>(FindRunningMihomo());
         Action<string> add = p => {
             if (!string.IsNullOrEmpty(p) && System.IO.File.Exists(p)) {
                 bool dup = false;
