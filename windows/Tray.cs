@@ -192,22 +192,25 @@ class RouteTray : Form {
         profile.Visible = !small;
 
         bool isTraffic = activePage == 2;
-        gemTitle.Visible = aiTitle.Visible = gem.Visible = ai.Visible = !isTraffic;
-        gemTitle.SetBounds(l + 3, 76, half - l - 17, 21);
-        aiTitle.SetBounds(half + 20, 76, half - l - 20, 21);
-        gem.SetBounds(gemTitle.Left, 99, gemTitle.Width, 29);
-        ai.SetBounds(aiTitle.Left, 99, aiTitle.Width, 29);
-
-        int tabY = isTraffic ? 70 : 143;
-        int contentY = isTraffic ? 116 : 187;
+        int tabY = 66;
+        int tabLineY = 111;
         nodes.SetBounds(l - 5, tabY, 112, 44);
         records.SetBounds(nodes.Right + 1, tabY, 92, 44);
         traffic.SetBounds(records.Right + 1, tabY, 92, 44);
-        filter.SetBounds(r - 140, tabY + 3, 140, 34);
-        table.SetBounds(l, contentY, w - 2 * l, table.RowCount > 0 ? h - contentY - 52 : 36);
-        history.SetBounds(l, contentY, w - 2 * l, history.RowCount > 0 ? h - contentY - 52 : 36);
-        trafficPanel.SetBounds(l, contentY, w - 2 * l, Math.Max(200, h - contentY - 54));
-        empty.SetBounds(l + 14, table.Top + 42, table.Width - 28, Math.Max(58, h - 295));
+        filter.SetBounds(r - 140, tabY + 5, 140, 34);
+
+        gemTitle.Visible = aiTitle.Visible = gem.Visible = ai.Visible = !isTraffic;
+        gemTitle.SetBounds(l + 3, 121, half - l - 17, 20);
+        aiTitle.SetBounds(half + 20, 121, half - l - 20, 20);
+        gem.SetBounds(gemTitle.Left, 142, gemTitle.Width, 28);
+        ai.SetBounds(aiTitle.Left, 142, aiTitle.Width, 28);
+
+        int routeContentY = 182;
+        int trafficContentY = tabLineY + 8;
+        table.SetBounds(l, routeContentY, w - 2 * l, table.RowCount > 0 ? h - routeContentY - 52 : 36);
+        history.SetBounds(l, routeContentY, w - 2 * l, history.RowCount > 0 ? h - routeContentY - 52 : 36);
+        trafficPanel.SetBounds(l, trafficContentY, w - 2 * l, Math.Max(200, h - trafficContentY - 54));
+        empty.SetBounds(l + 14, table.Top + 42, table.Width - 28, Math.Max(58, h - routeContentY - 108));
         pause.SetBounds(r - 79, h - 43, 80, 34);
         stamp.SetBounds(pause.Left - 245, h - 43, 234, 34);
         stamp.Visible = !small;
@@ -225,8 +228,11 @@ class RouteTray : Form {
         Theme.Glyph(g, "route", l, 20, Theme.Clay);
         using (var p = new Pen(Theme.Line)) {
             g.DrawLine(p, 0, 64, w, 64);
-            if (!isTraffic) g.DrawLine(p, w / 2, 81, w / 2, 126);
-            g.DrawLine(p, l, isTraffic ? 113 : 186, w - l, isTraffic ? 113 : 186);
+            g.DrawLine(p, l, 111, w - l, 111);
+            if (!isTraffic) {
+                g.DrawLine(p, w / 2, 125, w / 2, 168);
+                g.DrawLine(p, l, 178, w - l, 178);
+            }
             g.DrawLine(p, 0, h - 51, w, h - 51);
         }
         if (current.busy && current.total > 0) {
@@ -323,6 +329,8 @@ class RouteTray : Form {
     void SelectPage(bool log) { SelectTab(log ? 1 : 0); }
 
     void SelectTab(int page) {
+        if (activePage == page && (page == 2 ? trafficPanel.Visible : (page == 1 ? history.Visible : table.Visible))) return;
+        SuspendLayout();
         activePage = page;
         nodes.Active = page == 0;
         records.Active = page == 1;
@@ -333,8 +341,10 @@ class RouteTray : Form {
         table.Visible = filter.Visible = page == 0;
         history.Visible = page == 1;
         trafficPanel.Visible = page == 2;
-        Arrange();
+        gemTitle.Visible = aiTitle.Visible = gem.Visible = ai.Visible = page != 2;
         UpdateEmpty();
+        ResumeLayout(true);
+        Invalidate();
         if (page == 2) trafficPanel.RequestQuery();
     }
 
@@ -357,8 +367,8 @@ class RouteTray : Form {
             return;
         }
         if (WindowState != FormWindowState.Minimized) {
-            table.Height = table.RowCount == 0 ? 36 : ClientSize.Height - 239;
-            history.Height = history.RowCount == 0 ? 36 : ClientSize.Height - 239;
+            table.Height = table.RowCount == 0 ? 36 : ClientSize.Height - 234;
+            history.Height = history.RowCount == 0 ? 36 : ClientSize.Height - 234;
         }
         empty.Visible = (activePage == 1 ? history : table).RowCount == 0;
         if (activePage == 1) empty.Text = "还没有检测记录。完成一次检测后，结果会显示在这里。";
