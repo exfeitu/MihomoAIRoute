@@ -10,39 +10,39 @@ internal static class Theme {
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     internal static bool Dark { get; private set; }
-    internal static Color Paper = Hex("FAF9F5"), Surface = Hex("FFFEFA"), Sand = Hex("F0EEE7"),
-        Line = Hex("E5E2D9"), Ink = Hex("262420"), Quiet = Hex("6E6A61"), Clay = Hex("C45534"),
-        Warm = Hex("F6E9E0"), Green = Hex("2F6E52"), Red = Hex("B03A2E"), Blue = Hex("536EB5"),
-        Amber = Hex("C57B20");
+    internal static Color Paper = Hex("FAF9F5"), Surface = Hex("FFFFFF"), Sand = Hex("EFECE4"),
+        Line = Hex("D8D4C9"), Ink = Hex("141413"), Quiet = Hex("4F4C45"), Clay = Hex("B84A27"),
+        Warm = Hex("F4E3D7"), Green = Hex("1D6A48"), Red = Hex("AD3226"), Blue = Hex("3453A6"),
+        Amber = Hex("B36B14");
 
     internal static void SetDark(bool dark) {
         Dark = dark;
         if (dark) {
-            Paper = Hex("191816");
-            Surface = Hex("22201D");
-            Sand = Hex("2B2824");
-            Line = Hex("38342E");
-            Ink = Hex("EDE9E0");
-            Quiet = Hex("9C968B");
-            Clay = Hex("D97757");
-            Warm = Hex("382923");
-            Green = Hex("52B788");
-            Red = Hex("E06B5E");
-            Blue = Hex("7C98E8");
-            Amber = Hex("E3A03B");
+            Paper = Hex("1A1917");
+            Surface = Hex("24221F");
+            Sand = Hex("2F2C27");
+            Line = Hex("454038");
+            Ink = Hex("F5F3EE");
+            Quiet = Hex("B8B2A6");
+            Clay = Hex("E68565");
+            Warm = Hex("3D2B23");
+            Green = Hex("60D39C");
+            Red = Hex("EC7668");
+            Blue = Hex("8FA9FA");
+            Amber = Hex("F0AE4A");
         } else {
             Paper = Hex("FAF9F5");
-            Surface = Hex("FFFEFA");
-            Sand = Hex("F0EEE7");
-            Line = Hex("E5E2D9");
-            Ink = Hex("262420");
-            Quiet = Hex("6E6A61");
-            Clay = Hex("C45534");
-            Warm = Hex("F6E9E0");
-            Green = Hex("2F6E52");
-            Red = Hex("B03A2E");
-            Blue = Hex("536EB5");
-            Amber = Hex("C57B20");
+            Surface = Hex("FFFFFF");
+            Sand = Hex("EFECE4");
+            Line = Hex("D8D4C9");
+            Ink = Hex("141413");
+            Quiet = Hex("4F4C45");
+            Clay = Hex("B84A27");
+            Warm = Hex("F4E3D7");
+            Green = Hex("1D6A48");
+            Red = Hex("AD3226");
+            Blue = Hex("3453A6");
+            Amber = Hex("B36B14");
         }
     }
 
@@ -65,10 +65,10 @@ internal static class Theme {
     }
 
     static Color Hex(string s) { return ColorTranslator.FromHtml("#" + s); }
-    internal static readonly Font Body = Face(9.8f), Small = Face(8.8f), Tiny = Face(8.2f), Medium = Face(9.8f, true),
-        Em = Face(12, true), Heading = Face(14.5f, true), Metric = Face(16.5f, true),
+    internal static readonly Font Body = Face(10f), Small = Face(9.2f), Tiny = Face(8.8f), Medium = Face(10f, true),
+        Em = Face(12.2f, true), Heading = Face(14.5f, true), Metric = Face(17f, true),
         Brand = new Font("Georgia", 14.5f, FontStyle.Bold),
-        Number = new Font("Consolas", 10.2f), NumberSmall = new Font("Consolas", 9.2f);
+        Number = new Font("Consolas", 10.5f), NumberSmall = new Font("Consolas", 9.6f);
 
     static Font Face(float pt, bool bold = false) {
         return new Font("Microsoft YaHei UI", pt, bold ? FontStyle.Bold : FontStyle.Regular);
