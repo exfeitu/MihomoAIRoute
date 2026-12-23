@@ -151,7 +151,9 @@ class RouteTray : Form {
         Theme.Item(tray, "退出", Quit);
         trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = false;
 
-        icon.Text = Text; icon.Icon = Icon; icon.ContextMenuStrip = tray;
+        icon.Text = Text;
+        icon.Icon = new Icon(Icon, SystemInformation.SmallIconSize);
+        icon.ContextMenuStrip = tray;
         icon.DoubleClick += (s, e) => OpenPanel();
         FormClosing += (s, e) => {
             if (e.CloseReason == CloseReason.UserClosing && !exitRequested) { e.Cancel = true; Hide(); }
