@@ -225,7 +225,7 @@ class RouteTray : Form {
         var g = e.Graphics;
         int l = table.Left, w = ClientSize.Width, h = ClientSize.Height;
         bool isTraffic = activePage == 2;
-        Theme.Glyph(g, "route", l, 20, Theme.Clay);
+        Theme.Glyph(g, "route", l, 19, Theme.Clay);
         using (var p = new Pen(Theme.Line)) {
             g.DrawLine(p, 0, 64, w, 64);
             g.DrawLine(p, l, 111, w - l, 111);

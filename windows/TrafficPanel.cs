@@ -133,14 +133,14 @@ internal sealed class TrafficChart : Control {
         }
 
         float slotW = (float)w / bins.Length;
-        float barW = Math.Max(3f, Math.Min(22f, slotW * 0.62f));
+        float barW = Math.Max(4f, Math.Min(24f, slotW * 0.62f));
         using (var downBrush = new SolidBrush(Theme.Green))
         using (var upBrush = new SolidBrush(Theme.Blue))
         using (var hoverBrush = new SolidBrush(Theme.Sand)) {
             for (int i = 0; i < bins.Length; i++) {
                 float sx = 4 + i * slotW;
                 if (i == hoverIndex) {
-                    g.FillRectangle(hoverBrush, sx, 2, slotW, chartH - 3);
+                    Theme.Box(g, new Rectangle((int)sx, 2, Math.Max(4, (int)slotW), chartH - 3), 4, Theme.Sand, Theme.Sand);
                 }
                 var b = bins[i];
                 float bx = sx + (slotW - barW) / 2f;
@@ -151,7 +151,10 @@ internal sealed class TrafficChart : Control {
                 if (b.u > 0 && uH < 2f) uH = 2f;
                 float baseY = chartH - 2;
                 if (dH > 0) g.FillRectangle(downBrush, bx, baseY - dH, barW, dH);
-                if (uH > 0) g.FillRectangle(upBrush, bx, baseY - dH - uH, barW, uH);
+                if (uH > 0) {
+                    var topRect = new Rectangle((int)bx, (int)(baseY - dH - uH), Math.Max(3, (int)barW), Math.Max(2, (int)uH));
+                    Theme.Box(g, topRect, 2, Theme.Blue, Theme.Blue);
+                }
             }
         }
 
@@ -310,9 +313,9 @@ internal sealed class TrafficPanel : Panel {
         grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
         grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
         grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-        grid.ColumnHeadersHeight = 34;
+        grid.ColumnHeadersHeight = 36;
         grid.RowHeadersVisible = false;
-        grid.RowTemplate.Height = 36;
+        grid.RowTemplate.Height = 38;
         grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         grid.MultiSelect = false;
         grid.AllowUserToResizeRows = grid.AllowUserToResizeColumns = grid.AllowUserToAddRows = grid.AllowUserToDeleteRows = false;
@@ -376,6 +379,12 @@ internal sealed class TrafficPanel : Panel {
             else e.CellStyle.ForeColor = Theme.Ink;
         };
         grid.CellPainting += (s, e) => {
+            if (e.RowIndex == -1) {
+                e.Paint(e.ClipBounds, DataGridViewPaintParts.All);
+                using (var p = new Pen(Theme.Line)) e.Graphics.DrawLine(p, e.CellBounds.Left, e.CellBounds.Bottom - 1, e.CellBounds.Right, e.CellBounds.Bottom - 1);
+                e.Handled = true;
+                return;
+            }
             if (e.RowIndex < 0 || e.ColumnIndex != 6 || report == null || report.rankings == null || e.RowIndex >= report.rankings.Length) return;
             e.PaintBackground(e.ClipBounds, true);
             var item = report.rankings[e.RowIndex];
@@ -640,9 +649,9 @@ internal sealed class TrafficPanel : Panel {
         grid.DefaultCellStyle.ForeColor = Theme.Ink;
         grid.DefaultCellStyle.SelectionBackColor = Theme.Warm;
         grid.DefaultCellStyle.SelectionForeColor = Theme.Ink;
-        grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.Sand;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.Paper;
         grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Quiet;
-        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Sand;
+        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Paper;
         grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Theme.Quiet;
         grid.ColumnHeadersDefaultCellStyle.Font = Theme.Small;
 
@@ -685,7 +694,7 @@ internal sealed class TrafficPanel : Panel {
         int rightX0 = leftW + 28;
         int rightW = Math.Max(180, w - rightX0);
 
-        trendTitle.SetBounds(0, splitY, leftW, 22);
+        trendTitle.SetBounds(0, splitY, Math.Max(120, leftW - 104), 22);
         chart.SetBounds(0, splitY + 24, leftW, splitH - 46);
         trendFooter.SetBounds(0, splitY + splitH - 18, leftW, 18);
 
@@ -744,6 +753,16 @@ internal sealed class TrafficPanel : Panel {
         int splitY = topY + 78;
         int splitH = Math.Max(124, Math.Min(164, (ClientSize.Height - splitY) * 36 / 100));
         int leftW = Math.Max(260, (w - 28) * 58 / 100);
+
+        // Subtle inline legend next to trend title
+        int legY = splitY + 3;
+        using (var db = new SolidBrush(Theme.Green))
+        using (var ub = new SolidBrush(Theme.Blue)) {
+            g.FillEllipse(db, leftW - 92, legY + 5, 7, 7);
+            TextRenderer.DrawText(g, "下载", Theme.Tiny, new Rectangle(leftW - 83, legY, 34, 18), Theme.Quiet, TextFormatFlags.Left);
+            g.FillEllipse(ub, leftW - 44, legY + 5, 7, 7);
+            TextRenderer.DrawText(g, "上传", Theme.Tiny, new Rectangle(leftW - 35, legY, 34, 18), Theme.Quiet, TextFormatFlags.Left);
+        }
 
         using (var pen = new Pen(Theme.Line)) {
             // Subtle vertical hairlines between metrics

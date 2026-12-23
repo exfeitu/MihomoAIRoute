@@ -17,22 +17,22 @@ internal sealed class RouteGrid : DataGridView {
         CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;
         ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None;
         ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-        ColumnHeadersHeight=36;
-        RowHeadersVisible=false;
-        RowTemplate.Height=38;
-        SelectionMode=DataGridViewSelectionMode.FullRowSelect;
-        MultiSelect=false;
-        AllowUserToResizeRows=AllowUserToResizeColumns=AllowUserToAddRows=AllowUserToDeleteRows=false;
-        EnableHeadersVisualStyles=false;
-        ScrollBars=ScrollBars.Vertical;
-        DefaultCellStyle=new DataGridViewCellStyle {
-            Font=Theme.Body,ForeColor=Theme.Ink,BackColor=Theme.Paper,Padding=new Padding(6,0,6,0),
-            SelectionBackColor=Theme.Warm,SelectionForeColor=Theme.Ink,WrapMode=DataGridViewTriState.False
+        ColumnHeadersHeight = 36;
+        RowHeadersVisible = false;
+        RowTemplate.Height = 40;
+        SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        MultiSelect = false;
+        AllowUserToResizeRows = AllowUserToResizeColumns = AllowUserToAddRows = AllowUserToDeleteRows = false;
+        EnableHeadersVisualStyles = false;
+        ScrollBars = ScrollBars.Vertical;
+        DefaultCellStyle = new DataGridViewCellStyle {
+            Font = Theme.Body, ForeColor = Theme.Ink, BackColor = Theme.Paper, Padding = new Padding(6, 0, 6, 0),
+            SelectionBackColor = Theme.Warm, SelectionForeColor = Theme.Ink, WrapMode = DataGridViewTriState.False
         };
-        ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle {
-            BackColor=Theme.Sand,ForeColor=Theme.Quiet,Font=Theme.Small,
-            SelectionBackColor=Theme.Sand,SelectionForeColor=Theme.Quiet,Padding=new Padding(6,0,6,0),
-            WrapMode=DataGridViewTriState.False
+        ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle {
+            BackColor = Theme.Paper, ForeColor = Theme.Quiet, Font = Theme.Small,
+            SelectionBackColor = Theme.Paper, SelectionForeColor = Theme.Quiet, Padding = new Padding(6, 0, 6, 0),
+            WrapMode = DataGridViewTriState.False
         };
         if(history){
             Add("完成时间",true,false);Add("检测方式",false,false);Add("检测节点",true,true);
@@ -47,7 +47,7 @@ internal sealed class RouteGrid : DataGridView {
             Columns[6].ToolTipText="每轮为应用页、登录入口和静态资源耗时之和。";
             CellClick+=(s,e)=>{if(e.RowIndex>=0&&e.ColumnIndex==8)ShowDetails(e.RowIndex);};
             CellDoubleClick+=(s,e)=>{if(e.RowIndex>=0&&e.ColumnIndex!=8)ShowDetails(e.RowIndex);};
-            CellPainting+=DrawArrow;
+            CellPainting+=DrawCell;
         }
         host.Controls.Add(this);
         CellMouseEnter+=(s,e)=>{
@@ -67,9 +67,9 @@ internal sealed class RouteGrid : DataGridView {
         DefaultCellStyle.ForeColor=Theme.Ink;
         DefaultCellStyle.SelectionBackColor=Theme.Warm;
         DefaultCellStyle.SelectionForeColor=Theme.Ink;
-        ColumnHeadersDefaultCellStyle.BackColor=Theme.Sand;
+        ColumnHeadersDefaultCellStyle.BackColor=Theme.Paper;
         ColumnHeadersDefaultCellStyle.ForeColor=Theme.Quiet;
-        ColumnHeadersDefaultCellStyle.SelectionBackColor=Theme.Sand;
+        ColumnHeadersDefaultCellStyle.SelectionBackColor=Theme.Paper;
         ColumnHeadersDefaultCellStyle.SelectionForeColor=Theme.Quiet;
         Invalidate();
     }
@@ -125,8 +125,42 @@ internal sealed class RouteGrid : DataGridView {
             else style.ForeColor=Theme.Quiet;
         }
     }
-    void DrawArrow(object sender,DataGridViewCellPaintingEventArgs e){
-        if(e.RowIndex<0||e.ColumnIndex!=8)return;
+    void DrawCell(object sender,DataGridViewCellPaintingEventArgs e){
+        if(e.RowIndex==-1){
+            e.Paint(e.ClipBounds,DataGridViewPaintParts.All);
+            using(var p=new Pen(Theme.Line))e.Graphics.DrawLine(p,e.CellBounds.Left,e.CellBounds.Bottom-1,e.CellBounds.Right,e.CellBounds.Bottom-1);
+            e.Handled=true;
+            return;
+        }
+        if(e.RowIndex<0)return;
+        string val=Convert.ToString(e.Value);
+        if(e.ColumnIndex==0&&val!="—"){
+            e.PaintBackground(e.ClipBounds,true);
+            Theme.DrawPill(e.Graphics,e.CellBounds,val,Theme.NumberSmall,Theme.Clay,Theme.Warm,true);
+            e.Handled=true;
+            return;
+        }
+        if(e.ColumnIndex==3&&val=="入选"){
+            e.PaintBackground(e.ClipBounds,true);
+            Theme.DrawPill(e.Graphics,e.CellBounds,val,Theme.Small,Theme.Green,Theme.GreenSoft,true);
+            e.Handled=true;
+            return;
+        }
+        if(e.ColumnIndex==7&&!string.IsNullOrEmpty(val)){
+            if(val=="三轮通过"){
+                e.PaintBackground(e.ClipBounds,true);
+                Theme.DrawPill(e.Graphics,e.CellBounds,val,Theme.Small,Theme.Green,Theme.GreenSoft,false);
+                e.Handled=true;
+                return;
+            }
+            if(val.Contains("异常")||val.Contains("失败")||val.Contains("限制")||val.Contains("不符")){
+                e.PaintBackground(e.ClipBounds,true);
+                Theme.DrawPill(e.Graphics,e.CellBounds,val,Theme.Small,Theme.Red,Theme.RedSoft,false);
+                e.Handled=true;
+                return;
+            }
+        }
+        if(e.ColumnIndex!=8)return;
         e.PaintBackground(e.ClipBounds,true);
         var r=e.CellBounds;
         Theme.Glyph(e.Graphics,"next",r.Left+(r.Width-16)/2,r.Top+(r.Height-16)/2,Theme.Quiet);

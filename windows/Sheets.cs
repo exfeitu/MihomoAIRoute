@@ -44,9 +44,12 @@ internal class Sheet : Form {
         }
     }
     protected void Field(string title,string value,int y,bool number=false){
-        Theme.Label(this,title,Theme.Small,Theme.Quiet).SetBounds(inset,y,128,32);
+        Theme.Label(this,title,Theme.Small,Theme.Quiet).SetBounds(inset,y,138,32);
         var v=Theme.Label(this,value,number?Theme.Number:Theme.Body,Theme.Ink);
-        v.SetBounds(156,y,298,32);v.TextAlign=ContentAlignment.MiddleRight;
+        v.SetBounds(164,y,290,32);v.TextAlign=ContentAlignment.MiddleRight;
+        var sep=new Panel{BackColor=Theme.Line};
+        sep.SetBounds(inset,y+32,428,1);
+        Controls.Add(sep);
     }
     internal static Sheet Details(string name,string region,string ai,string rank,string delay,string score,string rounds,string result){
         var form=new Sheet("节点详情",434,"关闭",false);

@@ -11,36 +11,41 @@ internal static class Theme {
 
     internal static bool Dark { get; private set; }
     internal static Color Paper = Hex("FAF9F5"), Surface = Hex("FFFFFF"), Sand = Hex("EFECE4"),
-        Line = Hex("D8D4C9"), Ink = Hex("141413"), Quiet = Hex("4F4C45"), Clay = Hex("B84A27"),
-        Warm = Hex("F4E3D7"), Green = Hex("1D6A48"), Red = Hex("AD3226"), Blue = Hex("3453A6"),
+        Line = Hex("DFDCD2"), Ink = Hex("141413"), Quiet = Hex("524F48"), Clay = Hex("C2522E"),
+        Warm = Hex("F6E7DD"), Green = Hex("1D6A48"), GreenSoft = Hex("E5F3EC"),
+        Red = Hex("B03326"), RedSoft = Hex("FBEAE7"), Blue = Hex("3453A6"),
         Amber = Hex("B36B14");
 
     internal static void SetDark(bool dark) {
         Dark = dark;
         if (dark) {
-            Paper = Hex("1A1917");
-            Surface = Hex("24221F");
-            Sand = Hex("2F2C27");
-            Line = Hex("454038");
+            Paper = Hex("191816");
+            Surface = Hex("23211E");
+            Sand = Hex("2D2A26");
+            Line = Hex("3E3A34");
             Ink = Hex("F5F3EE");
-            Quiet = Hex("B8B2A6");
-            Clay = Hex("E68565");
-            Warm = Hex("3D2B23");
-            Green = Hex("60D39C");
+            Quiet = Hex("B4AEA2");
+            Clay = Hex("E58262");
+            Warm = Hex("3A2821");
+            Green = Hex("5ED19B");
+            GreenSoft = Hex("1D3329");
             Red = Hex("EC7668");
+            RedSoft = Hex("3A221F");
             Blue = Hex("8FA9FA");
             Amber = Hex("F0AE4A");
         } else {
             Paper = Hex("FAF9F5");
             Surface = Hex("FFFFFF");
             Sand = Hex("EFECE4");
-            Line = Hex("D8D4C9");
+            Line = Hex("DFDCD2");
             Ink = Hex("141413");
-            Quiet = Hex("4F4C45");
-            Clay = Hex("B84A27");
-            Warm = Hex("F4E3D7");
+            Quiet = Hex("524F48");
+            Clay = Hex("C2522E");
+            Warm = Hex("F6E7DD");
             Green = Hex("1D6A48");
-            Red = Hex("AD3226");
+            GreenSoft = Hex("E5F3EC");
+            Red = Hex("B03326");
+            RedSoft = Hex("FBEAE7");
             Blue = Hex("3453A6");
             Amber = Hex("B36B14");
         }
@@ -117,6 +122,19 @@ internal static class Theme {
         }
     }
 
+    internal static void DrawPill(Graphics g, Rectangle cell, string text, Font font, Color fg, Color bg, bool centered = true) {
+        var sz = TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPadding);
+        int pw = Math.Min(cell.Width - 8, sz.Width + 16);
+        int ph = Math.Min(cell.Height - 10, 24);
+        int px = centered ? cell.Left + (cell.Width - pw) / 2 : cell.Left + 6;
+        int py = cell.Top + (cell.Height - ph) / 2;
+        var pr = new Rectangle(px, py, pw, ph);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Box(g, pr, ph / 2, bg, bg);
+        TextRenderer.DrawText(g, text, font, pr, fg,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    }
+
     internal static void Glyph(Graphics g, string kind, int x, int y, Color color) {
         var saved = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -127,11 +145,15 @@ internal static class Theme {
             pen.LineJoin = LineJoin.Round;
             switch (kind) {
                 case "route":
-                    pen.Width = 2.3f;
-                    g.DrawLines(pen, new[] { new Point(2, 13), new Point(9, 13), new Point(16, 5), new Point(23, 5) });
-                    g.DrawLines(pen, new[] { new Point(9, 13), new Point(16, 21), new Point(23, 21) });
-                    foreach (var p in new[] { new Point(3, 13), new Point(23, 5), new Point(23, 21) })
-                        g.FillEllipse(brush, p.X - 3, p.Y - 3, 6, 6);
+                    // Modern obsidian squircle + ivory & terracotta kinetic mark matching app icon
+                    Box(g, new Rectangle(0, 0, 26, 26), 7, Dark ? Hex("2C2925") : Hex("1C1A18"), Dark ? Hex("4A443C") : Hex("1C1A18"));
+                    using (var pIvory = new Pen(Hex("F7F4EE"), 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
+                        g.DrawLines(pIvory, new[] { new PointF(6.5f, 17.2f), new PointF(12.2f, 11.4f), new PointF(12.2f, 18.6f) });
+                    }
+                    using (var pClay = new Pen(Hex("E67D58"), 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
+                        g.DrawLines(pClay, new[] { new PointF(12.5f, 7.2f), new PointF(19.5f, 7.2f), new PointF(19.5f, 14.2f) });
+                        g.DrawLine(pClay, new PointF(13.0f, 13.8f), new PointF(19.0f, 7.8f));
+                    }
                     break;
                 case "scan":
                     g.DrawArc(pen, 2, 2, 12, 12, -52, 293);
@@ -241,13 +263,16 @@ internal class PaperButton : Button {
         if (iw > 0) Theme.Glyph(g, glyph, trailing ? Width - 22 : x, (Height - 16) / 2, trailing ? Theme.Quiet : fg);
         var rect = trailing
             ? new Rectangle(10, 0, Math.Max(10, Width - 34), Height)
-            : new Rectangle(x + iw, 0, Width - x - iw - 2, Height);
+            : iw == 0 && !toggle
+                ? new Rectangle(4, 0, Width - 8, Height)
+                : new Rectangle(x + iw, 0, Width - x - iw - 2, Height);
         if (toggle) {
             rect = new Rectangle(12, 0, Width - 72, Height);
             Theme.Box(g, new Rectangle(Width - 50, Height / 2 - 11, 39, 22), 10, active ? Theme.Clay : Theme.Quiet, active ? Theme.Clay : Theme.Quiet);
             g.FillEllipse(Brushes.White, Width - (active ? 30 : 47), Height / 2 - 8, 16, 16);
         }
-        if (Text.Length > 0) TextRenderer.DrawText(g, Text, font, rect, fg, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
+        var align = (iw == 0 && !toggle && !trailing) ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left;
+        if (Text.Length > 0) TextRenderer.DrawText(g, Text, font, rect, fg, align | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), fg, bg);
     }
 }
