@@ -26,46 +26,63 @@ function New-IconPng([int]$sz) {
     $g.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([Drawing.Color]::Transparent)
 
-    $pad = [Math]::Max(1.0, $sz * 0.04)
+    $s = { param([float]$v) [float]($v * $sz) }
+
+    # Modern dark obsidian squircle badge (high contrast on both light & dark Win11 taskbars)
+    $pad = [Math]::Max(0.5, $sz * 0.03)
     $w = $sz - $pad * 2
-    $r = $sz * 0.28
+    $r = $sz * 0.27
     $d = $r * 2
-    $path = New-Object Drawing.Drawing2D.GraphicsPath
-    $path.AddArc($pad, $pad, $d, $d, 180, 90)
-    $path.AddArc($pad + $w - $d, $pad, $d, $d, 270, 90)
-    $path.AddArc($pad + $w - $d, $pad + $w - $d, $d, $d, 0, 90)
-    $path.AddArc($pad, $pad + $w - $d, $d, $d, 90, 90)
-    $path.CloseFigure()
+    $bgPath = New-Object Drawing.Drawing2D.GraphicsPath
+    $bgPath.AddArc($pad, $pad, $d, $d, 180, 90)
+    $bgPath.AddArc($pad + $w - $d, $pad, $d, $d, 270, 90)
+    $bgPath.AddArc($pad + $w - $d, $pad + $w - $d, $d, $d, 0, 90)
+    $bgPath.AddArc($pad, $pad + $w - $d, $d, $d, 90, 90)
+    $bgPath.CloseFigure()
 
     $rect = New-Object Drawing.RectangleF $pad, $pad, $w, $w
-    $bg = New-Object Drawing.Drawing2D.LinearGradientBrush $rect, ([Drawing.Color]::FromArgb(255, 217, 108, 72)), ([Drawing.Color]::FromArgb(255, 181, 74, 42)), 90
-    $g.FillPath($bg, $path)
-    $bg.Dispose()
-    $path.Dispose()
+    $bgBrush = New-Object Drawing.Drawing2D.LinearGradientBrush $rect, ([Drawing.Color]::FromArgb(255, 38, 35, 31)), ([Drawing.Color]::FromArgb(255, 20, 19, 17)), 135
+    $g.FillPath($bgBrush, $bgPath)
+    $bgBrush.Dispose()
 
-    $stroke = [Math]::Max(1.5, $sz * 0.095)
-    $pen = New-Object Drawing.Pen ([Drawing.Color]::FromArgb(255, 250, 249, 245)), $stroke
-    $pen.StartCap = [Drawing.Drawing2D.LineCap]::Round
-    $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round
-    $pen.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
-
-    $s = { param([float]$v) [float]($v * $sz) }
-    $p0 = New-Object Drawing.PointF (& $s 0.25), (& $s 0.50)
-    $p1 = New-Object Drawing.PointF (& $s 0.44), (& $s 0.50)
-    $p2 = New-Object Drawing.PointF (& $s 0.62), (& $s 0.30)
-    $p3 = New-Object Drawing.PointF (& $s 0.74), (& $s 0.30)
-    $p4 = New-Object Drawing.PointF (& $s 0.62), (& $s 0.70)
-    $p5 = New-Object Drawing.PointF (& $s 0.74), (& $s 0.70)
-    $g.DrawLines($pen, [Drawing.PointF[]]@($p0, $p1, $p2, $p3))
-    $g.DrawLines($pen, [Drawing.PointF[]]@($p1, $p4, $p5))
-
-    $dotR = [Math]::Max(1.3, $sz * 0.085)
-    $dotBrush = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 250, 249, 245))
-    foreach ($pt in @($p0, $p3, $p5)) {
-        $g.FillEllipse($dotBrush, $pt.X - $dotR, $pt.Y - $dotR, $dotR * 2, $dotR * 2)
+    if ($sz -ge 24) {
+        $rimPen = New-Object Drawing.Pen ([Drawing.Color]::FromArgb(75, 255, 248, 238)), ([Math]::Max(1.0, $sz * 0.025))
+        $g.DrawPath($rimPen, $bgPath)
+        $rimPen.Dispose()
     }
-    $dotBrush.Dispose()
-    $pen.Dispose()
+    $bgPath.Dispose()
+
+    # Bold kinetic dual-stream geometric mark:
+    # Lower-left warm cream flow bar + upper-right vibrant Claude terracotta AI accent chevron
+    $stroke = [Math]::Max(2.2, $sz * 0.135)
+
+    # Secondary flow chevron (warm ivory)
+    $pWhite = New-Object Drawing.Pen ([Drawing.Color]::FromArgb(255, 247, 244, 238)), $stroke
+    $pWhite.StartCap = [Drawing.Drawing2D.LineCap]::Round
+    $pWhite.EndCap = [Drawing.Drawing2D.LineCap]::Round
+    $pWhite.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
+    $g.DrawLines($pWhite, [Drawing.PointF[]]@(
+        (New-Object Drawing.PointF (& $s 0.24), (& $s 0.66)),
+        (New-Object Drawing.PointF (& $s 0.48), (& $s 0.42)),
+        (New-Object Drawing.PointF (& $s 0.48), (& $s 0.72))
+    ))
+    $pWhite.Dispose()
+
+    # Primary AI route chevron (vibrant Claude terracotta gradient)
+    $accentBrush = New-Object Drawing.Drawing2D.LinearGradientBrush $rect, ([Drawing.Color]::FromArgb(255, 240, 134, 96)), ([Drawing.Color]::FromArgb(255, 212, 88, 52)), 45
+    $pAccent = New-Object Drawing.Pen $accentBrush, $stroke
+    $pAccent.StartCap = [Drawing.Drawing2D.LineCap]::Round
+    $pAccent.EndCap = [Drawing.Drawing2D.LineCap]::Round
+    $pAccent.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
+    $g.DrawLines($pAccent, [Drawing.PointF[]]@(
+        (New-Object Drawing.PointF (& $s 0.48), (& $s 0.28)),
+        (New-Object Drawing.PointF (& $s 0.76), (& $s 0.28)),
+        (New-Object Drawing.PointF (& $s 0.76), (& $s 0.56))
+    ))
+    $g.DrawLine($pAccent, (New-Object Drawing.PointF (& $s 0.50), (& $s 0.54)), (New-Object Drawing.PointF (& $s 0.74), (& $s 0.30)))
+    $pAccent.Dispose()
+    $accentBrush.Dispose()
+
     $g.Dispose()
 
     $ms = New-Object IO.MemoryStream
