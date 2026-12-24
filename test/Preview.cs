@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
@@ -77,7 +79,29 @@ class Preview : RouteTray {
         Require(Read<Control>("traffic").Right<=Read<Control>("filter").Left,"filters overlap");
         Require(Read<Control>("status").Right<Read<Control>("pause").Left,"footer overlap");
     }
+    void CheckMeterEncoding(){
+        var start=(ProcessStartInfo)App.GetMethod("Info",Flags).Invoke(this,new object[]{"watch"});
+        start.FileName="node.exe";
+        start.Arguments="-e \"process.stdin.pipe(process.stdout)\"";
+        var field=App.GetField("child",Flags);
+        using(var echo=Process.Start(start)){
+            field.SetValue(this,echo);
+            try{
+                const string name="示例·Link 🇯🇵";
+                Call("SendMeterQuery",new Dictionary<string,object>{{"sub",name}});
+                var reply=echo.StandardOutput.ReadLineAsync();
+                Require(reply.Wait(5000),"engine input not flushed");
+                Call("Send","quit");
+                echo.StandardInput.Close();
+                Require(echo.WaitForExit(5000),"engine pipe timeout");
+                var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(reply.Result);
+                var args=(Dictionary<string,object>)data["params"];
+                Require((string)args["sub"]==name && echo.StandardOutput.ReadLine()=="quit","UTF-8 engine input");
+            }finally{field.SetValue(this,null);}
+        }
+    }
     void Run(){
+        CheckMeterEncoding();
         Bitmap flag;
         Require(FlagIcon.Prepare("🇯🇵日本",out flag)=="日本" && flag!=null,"missing JP flag");
         Require(FlagIcon.Prepare("🇸🇬 新加坡",out flag)=="新加坡" && flag!=null,"missing SG flag");

@@ -121,8 +121,8 @@ for ($i = 0; $i -lt $sizes.Count; $i++) { $bw.Write($frames[$i]) }
 $bw.Flush()
 $bw.Dispose()
 $icoStream.Dispose()
-& node.exe windows/flags.cjs
-if ($LASTEXITCODE) { throw 'Flag resource build failed' }
+& node.exe windows/assets.cjs
+if ($LASTEXITCODE) { throw 'Icon resource build failed' }
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $appVersion = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
 if ($appVersion -notmatch '^\d+\.\d+\.\d+$') {throw 'Expected major.minor.patch'}
@@ -133,7 +133,7 @@ $metadata = Join-Path $dist 'Version.cs'
 [assembly: System.Reflection.AssemblyInformationalVersion("$appVersion")]
 "@ | Set-Content -LiteralPath $metadata -Encoding UTF8
 try {
-    & $compiler /nologo '@build/flags/assets.rsp' /target:winexe /platform:x64 /win32manifest:windows\app.manifest /codepage:65001 /optimize+ /nowarn:0649 /win32icon:dist\app.ico /out:dist\MihomoAIRoute.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll .\windows\*.cs $metadata
+    & $compiler /nologo '@build/assets.rsp' /target:winexe /platform:x64 /win32manifest:windows\app.manifest /codepage:65001 /optimize+ /nowarn:0649 /win32icon:dist\app.ico /out:dist\MihomoAIRoute.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll .\windows\*.cs $metadata
 } finally {
     Remove-Item -LiteralPath $metadata
 }

@@ -154,7 +154,8 @@ class RouteTray : Form {
         trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = false;
 
         icon.Text = Text;
-        icon.Icon = new Icon(Icon, SystemInformation.SmallIconSize);
+        using (var stream = typeof(RouteTray).Assembly.GetManifestResourceStream("tray.ico"))
+            icon.Icon = new Icon(stream, SystemInformation.SmallIconSize);
         icon.ContextMenuStrip = tray;
         icon.DoubleClick += (s, e) => OpenPanel();
         FormClosing += (s, e) => {
@@ -173,7 +174,10 @@ class RouteTray : Form {
 
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            icon.Dispose(); hint.Dispose(); filters.Dispose(); tray.Dispose();
+            var trayImage = icon.Icon;
+            icon.Dispose();
+            if (trayImage != null) trayImage.Dispose();
+            hint.Dispose(); filters.Dispose(); tray.Dispose();
             if (child != null) child.Dispose();
         }
         base.Dispose(disposing);
@@ -569,7 +573,14 @@ class RouteTray : Form {
 
     void Send(string cmd) {
         lock (stdinLock) {
-            try { if (child != null && !child.HasExited) child.StandardInput.WriteLine(cmd); }
+            try {
+                if (child == null || child.HasExited) return;
+                // .NET Framework uses the Windows input code page for StandardInput. Node reads UTF-8.
+                var bytes = Encoding.UTF8.GetBytes(cmd + "\n");
+                var input = child.StandardInput.BaseStream;
+                input.Write(bytes, 0, bytes.Length);
+                input.Flush();
+            }
             catch (InvalidOperationException) { } catch (IOException) { }
         }
     }

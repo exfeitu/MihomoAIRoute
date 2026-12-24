@@ -3,6 +3,8 @@ dist/
 data/
 build/ui/
 build/flags/
+build/assets.rsp
+build/tray.ico
 *.zip
 *.exe
 *.pdb
