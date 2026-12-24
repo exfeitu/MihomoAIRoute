@@ -14,14 +14,14 @@ internal class Sheet : Form {
         BackColor=Theme.Paper;ForeColor=Theme.Ink;Font=Theme.Body;
         FormBorderStyle=FormBorderStyle.FixedDialog;StartPosition=FormStartPosition.CenterParent;
         ShowInTaskbar=false;MaximizeBox=MinimizeBox=false;ShowIcon=false;
-        ClientSize=new Size(480,height);
-        Theme.Label(this,title,Theme.Heading,Theme.Ink).SetBounds(inset,22,426,35);
+        ClientSize = Ui.Size(480,height);
+        Theme.Label(this,title,Theme.Heading,Theme.Ink).Place(inset,22,426,35);
         confirm=new PaperButton(this,action,"primary","",()=>{});
-        confirm.SetBounds(350,height-64,104,38);
+        confirm.Place(350,height-64,104,38);
         confirm.DialogResult=DialogResult.OK;AcceptButton=confirm;
         if(cancel){
             var back=new PaperButton(this,"取消","plain","",()=>{});
-            back.SetBounds(258,height-64,82,38);back.DialogResult=DialogResult.Cancel;
+            back.Place(258,height-64,82,38);back.DialogResult=DialogResult.Cancel;
             CancelButton=back;
         }
         HandleCreated+=(s,e)=>Theme.StyleWindow(this);
@@ -34,7 +34,7 @@ internal class Sheet : Form {
         var form=new Sheet(title,220,action,cancel);
         var text=Theme.Label(form,body,Theme.Body,Theme.Ink);
         text.TextAlign=ContentAlignment.TopLeft;
-        text.SetBounds(26,73,428,76);
+        text.Place(26,73,428,76);
         return form;
     }
     internal static void Tell(Form owner,string title,string body){
@@ -44,17 +44,17 @@ internal class Sheet : Form {
         }
     }
     protected void Field(string title,string value,int y,bool number=false){
-        Theme.Label(this,title,Theme.Small,Theme.Quiet).SetBounds(inset,y,138,32);
+        Theme.Label(this,title,Theme.Small,Theme.Quiet).Place(inset,y,138,32);
         var v=Theme.Label(this,value,number?Theme.Number:Theme.Body,Theme.Ink);
-        v.SetBounds(164,y,290,32);v.TextAlign=ContentAlignment.MiddleRight;
+        v.Place(164,y,290,32);v.TextAlign=ContentAlignment.MiddleRight;
         var sep=new Panel{BackColor=Theme.Line};
-        sep.SetBounds(inset,y+32,428,1);
+        sep.Place(inset,y+32,428,1);
         Controls.Add(sep);
     }
     internal static Sheet Details(string name,string region,string ai,string rank,string delay,string score,string rounds,string result){
         var form=new Sheet("节点详情",434,"关闭",false);
         var line=Theme.Label(form,name,Theme.Em,Theme.Ink);
-        line.SetBounds(26,59,428,52);line.TextAlign=ContentAlignment.TopLeft;
+        line.Place(26,59,428,52);line.TextAlign=ContentAlignment.TopLeft;
         form.Field("出口地区",region,116);
         form.Field("普通 AI",ai,148);
         form.Field("Gemini 顺位",rank,180);
@@ -70,7 +70,7 @@ internal class Sheet : Form {
         form.Field("复测优先节点","每 6 小时",98);
         form.Field("全量检测","每天 03:00",130);
         var toggle=new PaperButton(form,"登录时启动","outline","",()=>{});
-        toggle.SetBounds(26,181,428,44);
+        toggle.Place(26,181,428,44);
         using(var key=Registry.CurrentUser.OpenSubKey(keyPath))
             toggle.Active=key!=null&&key.GetValue("MihomoAIRoute")!=null;
         toggle.AccessibleRole=AccessibleRole.CheckButton;
@@ -95,13 +95,13 @@ internal class Sheet : Form {
             try{Process.Start("explorer.exe","\""+dataPath+"\"");}
             catch(System.ComponentModel.Win32Exception){Tell(form,"无法打开本地目录","请在文件资源管理器中打开程序目录下的 data 文件夹。");}
         });
-        local.SetBounds(26,236,428,40);
+        local.Place(26,236,428,40);
         if(onRebind!=null){
             var rebind=new PaperButton(form,"修改内核路径 / 重新绑定订阅","outline","",()=>{
                 form.Close();
                 onRebind();
             });
-            rebind.SetBounds(26,286,428,40);
+            rebind.Place(26,286,428,40);
         }
         return form;
     }
@@ -122,27 +122,27 @@ internal sealed class BindSheet : Sheet {
         if (CancelButton is Control) {
             var c = (Control)CancelButton;
             c.Text = "暂不绑定";
-            c.SetBounds(244, 398 - 64, 96, 38);
+            c.Place(244, 398 - 64, 96, 38);
         }
         subInfo = Theme.Label(this, "自动识别 Clash Party 当前在用订阅与 Mihomo 内核", Theme.Small, Theme.Quiet);
-        subInfo.SetBounds(26, 58, 428, 24);
+        subInfo.Place(26, 58, 428, 24);
 
-        Theme.Label(this, "Mihomo 内核", Theme.Medium, Theme.Ink).SetBounds(26, 94, 428, 22);
+        Theme.Label(this, "Mihomo 内核", Theme.Medium, Theme.Ink).Place(26, 94, 428, 22);
         core = new PaperSelect(this, "未检测到运行中的 Mihomo，请点击右侧选择");
         core.AccessibleName = "Mihomo 内核路径";
-        core.SetBounds(26, 122, 332, 36);
+        core.Place(26, 122, 332, 36);
         var browse = new PaperButton(this, "选择文件", "outline", "", PickCore);
-        browse.SetBounds(366, 122, 88, 36);
+        browse.Place(366, 122, 88, 36);
 
-        Theme.Label(this, "当前订阅策略组", Theme.Medium, Theme.Ink).SetBounds(26, 174, 428, 22);
+        Theme.Label(this, "当前订阅策略组", Theme.Medium, Theme.Ink).Place(26, 174, 428, 22);
         group = new PaperSelect(this, "默认使用当前订阅同名组");
         group.AccessibleName = "订阅独有的策略组名";
-        group.SetBounds(26, 202, 332, 36);
+        group.Place(26, 202, 332, 36);
         var rescan = new PaperButton(this, "重新识别", "outline", "", AutoDetect);
-        rescan.SetBounds(366, 202, 88, 36);
+        rescan.Place(366, 202, 88, 36);
 
-        Theme.Label(this, "如暂时仅使用流量账本，点击“暂不绑定”即可直接进入。", Theme.Tiny, Theme.Quiet).SetBounds(26, 250, 428, 24);
-        error = Theme.Label(this, "", Theme.Small, Theme.Red); error.SetBounds(26, 280, 428, 34);
+        Theme.Label(this, "如暂时仅使用流量账本，点击“暂不绑定”即可直接进入。", Theme.Tiny, Theme.Quiet).Place(26, 250, 428, 24);
+        error = Theme.Label(this, "", Theme.Small, Theme.Red); error.Place(26, 280, 428, 34);
         confirm.DialogResult = DialogResult.None;
         confirm.Click += (s, e) => CreateOverride();
         if (info != null) AutoDetect();

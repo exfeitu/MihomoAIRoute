@@ -60,7 +60,9 @@ class RouteTray : Form {
     readonly ToolTip hint = new ToolTip();
     readonly RouteGrid table, history;
     readonly TrafficPanel trafficPanel;
-    readonly Label title, profile, gemTitle, aiTitle, gem, ai, stamp, status, empty;
+    readonly Label title, profile, stamp, status, empty;
+    readonly OutletButton gem, ai;
+    const int TabY = 54, TabBottom = 96, RouteY = 160, Footer = 44;
     readonly PaperButton full, top, settings, pause, nodes, records, traffic, filter;
     readonly ContextMenuStrip filters = Theme.Menu(), tray = Theme.Menu();
     readonly ToolStripMenuItem trayScan, trayTop, trayPause;
@@ -86,9 +88,9 @@ class RouteTray : Form {
         DoubleBuffered = true; ResizeRedraw = true;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(546, 470);
+        MinimumSize = Ui.Size(546, 470);
         var space = Screen.FromPoint(Cursor.Position).WorkingArea;
-        ClientSize = new Size(Math.Min(1080, space.Width - 44), Math.Min(740, space.Height - 72));
+        ClientSize = Ui.Size(Math.Min(1080, Ui.Dip(space.Width) - 44), Math.Min(740, Ui.Dip(space.Height) - 72));
 
         title = Theme.Label(this, Text, Theme.Brand, Theme.Ink);
         profile = Theme.Label(this, "", Theme.Body, Theme.Quiet);
@@ -98,16 +100,16 @@ class RouteTray : Form {
         settings.AccessibleName = "监测设置与本地数据";
         hint.SetToolTip(settings, "监测设置与本地数据");
         hint.SetToolTip(top, "复测 Gemini 优先候选");
-        gemTitle = Theme.Label(this, "Gemini", Theme.Small, Theme.Quiet);
-        aiTitle = Theme.Label(this, "普通 AI", Theme.Small, Theme.Quiet);
-        gem = Theme.Label(this, "—", Theme.Em, Theme.Ink);
-        ai = Theme.Label(this, "—", Theme.Em, Theme.Ink);
+        gem = new OutletButton(this, "Gemini");
+        ai = new OutletButton(this, "普通 AI");
+        gem.Click += (s, e) => ShowOutlet(gem);
+        ai.Click += (s, e) => ShowOutlet(ai);
 
         nodes = new PaperButton(this, "节点排名", "tab", "", () => { userPickedTab = true; SelectTab(0); });
         records = new PaperButton(this, "检测历史", "tab", "", () => { userPickedTab = true; SelectTab(1); });
         traffic = new PaperButton(this, "流量统计", "tab", "", () => { userPickedTab = true; SelectTab(2); });
         nodes.Active = true;
-        filter = new PaperButton(this, modes[0], "outline", "down", () => filters.Show(filter, new Point(0, filter.Height + 3)));
+        filter = new PaperButton(this, modes[0], "outline", "down", () => filters.Show(filter, new Point(0, filter.Height + Ui.Px(3))));
         for (int i = 0; i < modes.Length; i++) {
             int pick = i;
             Theme.Item(filters, modes[pick], () => FilterBy(pick), 160);
@@ -179,42 +181,34 @@ class RouteTray : Form {
 
     void Arrange() {
         if (WindowState == FormWindowState.Minimized) return;
-        int w = ClientSize.Width, h = ClientSize.Height;
+        int w = Ui.Dip(ClientSize.Width), h = Ui.Dip(ClientSize.Height);
         bool small = w < 750;
         int l = small ? 15 : 26, r = w - l, half = w / 2;
         SuspendLayout();
-        title.SetBounds(l + 35, 13, 222, 39);
-        settings.SetBounds(r - 36, 15, 36, 36);
-        full.SetBounds(r - 152, 15, 110, 36);
-        top.SetBounds(r - (small ? 230 : 290), 15, small ? 70 : 130, 36);
+        title.Place(l + 36, 8, 184, 39);
+        settings.Place(r - 36, 10, 36, 36);
+        full.Place(r - 152, 10, 110, 36);
+        top.Place(r - (small ? 230 : 290), 10, small ? 70 : 130, 36);
         top.Text = small ? "复测" : "复测优先节点"; top.AccessibleName = "复测优先节点";
-        profile.SetBounds(l + 265, 15, Math.Max(0, top.Left - l - 277), 36);
+        profile.Place(l + 221, 10, Math.Max(0, Ui.Dip(top.Left) - l - 231), 36);
         profile.Visible = !small;
 
-        bool isTraffic = activePage == 2;
-        int tabY = 66;
-        int tabLineY = 111;
-        nodes.SetBounds(l - 5, tabY, 112, 44);
-        records.SetBounds(nodes.Right + 1, tabY, 92, 44);
-        traffic.SetBounds(records.Right + 1, tabY, 92, 44);
-        filter.SetBounds(r - 140, tabY + 5, 140, 34);
+        nodes.Place(l - 5, TabY, 112, TabBottom - TabY);
+        records.Place(l + 108, TabY, 92, TabBottom - TabY);
+        traffic.Place(l + 201, TabY, 92, TabBottom - TabY);
+        filter.Place(r - 140, TabY + 3, 140, 32);
 
-        gemTitle.Visible = aiTitle.Visible = gem.Visible = ai.Visible = !isTraffic;
-        gemTitle.SetBounds(l + 3, 121, half - l - 17, 20);
-        aiTitle.SetBounds(half + 20, 121, half - l - 20, 20);
-        gem.SetBounds(gemTitle.Left, 142, gemTitle.Width, 28);
-        ai.SetBounds(aiTitle.Left, 142, aiTitle.Width, 28);
-
-        int routeContentY = 182;
-        int trafficContentY = tabLineY + 8;
-        table.SetBounds(l, routeContentY, w - 2 * l, table.RowCount > 0 ? h - routeContentY - 52 : 36);
-        history.SetBounds(l, routeContentY, w - 2 * l, history.RowCount > 0 ? h - routeContentY - 52 : 36);
-        trafficPanel.SetBounds(l, trafficContentY, w - 2 * l, Math.Max(200, h - trafficContentY - 54));
-        empty.SetBounds(l + 14, table.Top + 42, table.Width - 28, Math.Max(58, h - routeContentY - 108));
-        pause.SetBounds(r - 79, h - 43, 80, 34);
-        stamp.SetBounds(pause.Left - 245, h - 43, 234, 34);
+        gem.Place(l, TabBottom + 5, half - l - 9, 52);
+        ai.Place(half + 9, TabBottom + 5, half - l - 9, 52);
+        int gridHeight = h - RouteY - Footer;
+        table.Place(l, RouteY, w - 2 * l, table.RowCount > 0 ? gridHeight : 36);
+        history.Place(l, RouteY, w - 2 * l, history.RowCount > 0 ? gridHeight : 36);
+        trafficPanel.Place(l, TabBottom + 10, w - 2 * l, h - TabBottom - Footer - 12);
+        empty.Place(l + 14, RouteY + 40, w - 2 * l - 28, Math.Max(58, gridHeight - 44));
+        pause.Place(r - 79, h - 39, 80, 34);
+        stamp.Place(r - 324, h - 39, 234, 34);
         stamp.Visible = !small;
-        status.SetBounds(l + 17, h - 43, (small ? pause.Left : stamp.Left) - l - 23, 34);
+        status.Place(l + 17, h - 39, r - (small ? 79 : 324) - l - 23, 34);
         ResumeLayout();
         Invalidate();
     }
@@ -223,23 +217,23 @@ class RouteTray : Form {
         base.OnPaint(e);
         if (table == null) return;
         var g = e.Graphics;
-        int l = table.Left, w = ClientSize.Width, h = ClientSize.Height;
+        Ui.Canvas(g);
+        int l = Ui.Dip(table.Left), w = Ui.Dip(ClientSize.Width), h = Ui.Dip(ClientSize.Height);
         bool isTraffic = activePage == 2;
-        Theme.Glyph(g, "route", l, 19, Theme.Clay);
-        using (var p = new Pen(Theme.Line)) {
-            g.DrawLine(p, 0, 64, w, 64);
-            g.DrawLine(p, l, 111, w - l, 111);
+        Theme.Glyph(g, "route", l, 15, Theme.Clay);
+        using (var p = new Pen(Theme.Line, 1f / Ui.Scale)) {
+            g.DrawLine(p, l, TabBottom, w - l, TabBottom);
             if (!isTraffic) {
-                g.DrawLine(p, w / 2, 125, w / 2, 168);
-                g.DrawLine(p, l, 178, w - l, 178);
+                g.DrawLine(p, w / 2, TabBottom + 12, w / 2, RouteY - 12);
+                g.DrawLine(p, l, RouteY - 1, w - l, RouteY - 1);
             }
-            g.DrawLine(p, 0, h - 51, w, h - 51);
+            g.DrawLine(p, 0, h - Footer, w, h - Footer);
         }
         if (current.busy && current.total > 0) {
-            using (var p = new Pen(Theme.Clay, 3)) g.DrawLine(p, 0, h - 51, w * current.done / current.total, h - 51);
+            using (var p = new Pen(Theme.Clay, 3)) g.DrawLine(p, 0, h - Footer, w * current.done / current.total, h - Footer);
         }
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var b = new SolidBrush(status.ForeColor)) g.FillEllipse(b, l + 1, h - 30, 8, 8);
+        using (var b = new SolidBrush(status.ForeColor)) g.FillEllipse(b, l + 1, h - 26, 8, 8);
     }
 
     void Settings() { using (var dialog = Sheet.Settings(Home, RunKey, Rebind)) dialog.ShowDialog(this); }
@@ -303,10 +297,8 @@ class RouteTray : Form {
         ForeColor = Theme.Ink;
         title.ForeColor = Theme.Ink;
         profile.ForeColor = Theme.Quiet;
-        gemTitle.ForeColor = Theme.Quiet;
-        aiTitle.ForeColor = Theme.Quiet;
-        gem.ForeColor = Theme.Ink;
-        ai.ForeColor = Theme.Ink;
+        gem.Invalidate();
+        ai.Invalidate();
         stamp.ForeColor = Theme.Quiet;
         empty.ForeColor = Theme.Quiet;
         table.ApplyTheme();
@@ -341,11 +333,10 @@ class RouteTray : Form {
         table.Visible = filter.Visible = page == 0;
         history.Visible = page == 1;
         trafficPanel.Visible = page == 2;
-        gemTitle.Visible = aiTitle.Visible = gem.Visible = ai.Visible = page != 2;
+        gem.Visible = ai.Visible = page != 2;
         UpdateEmpty();
         ResumeLayout(true);
         Invalidate();
-        if (page == 2) trafficPanel.RequestQuery();
     }
 
     void FilterBy(int choice) {
@@ -355,8 +346,21 @@ class RouteTray : Form {
     }
 
     void ShowDetails(int index) {
-        if (index >= shown.Length) return;
-        var r = shown[index];
+        if (index >= 0 && index < shown.Length) ShowNode(shown[index]);
+    }
+
+    NodeRow Outlet(string name) {
+        if (current.rows == null || String.IsNullOrEmpty(name) || name == "—" || name == "已隐藏") return null;
+        var matches = current.rows.Where(row => row.name == name).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
+    void ShowOutlet(OutletButton button) {
+        var row = Outlet(button.Text);
+        if (row != null) ShowNode(row);
+    }
+
+    void ShowNode(NodeRow r) {
         using (var dialog = Sheet.Details(r.name, r.loc, r.ai ? "入选" : "未入选", r.rank > 0 ? r.rank.ToString() : "未入选",
             Duration(r.ms), Duration(r.score), r.rounds == "—" ? "—" : r.rounds + " ms", r.result)) dialog.ShowDialog(this);
     }
@@ -367,8 +371,8 @@ class RouteTray : Form {
             return;
         }
         if (WindowState != FormWindowState.Minimized) {
-            table.Height = table.RowCount == 0 ? 36 : ClientSize.Height - 234;
-            history.Height = history.RowCount == 0 ? 36 : ClientSize.Height - 234;
+            table.Height = table.RowCount == 0 ? Ui.Px(36) : ClientSize.Height - Ui.Px(RouteY + Footer);
+            history.Height = history.RowCount == 0 ? Ui.Px(36) : ClientSize.Height - Ui.Px(RouteY + Footer);
         }
         empty.Visible = (activePage == 1 ? history : table).RowCount == 0;
         if (activePage == 1) empty.Text = "还没有检测记录。完成一次检测后，结果会显示在这里。";
@@ -593,8 +597,6 @@ class RouteTray : Form {
                 log.Select(r => r.time).ToArray(), false);
         }
         nodes.Text = "节点排名  " + rows.Length;
-        gemTitle.Text = "Gemini" + (current.rows == null ? "" : "   ·   " + rows.Count(x => x.rank > 0) + " 个候选");
-        aiTitle.Text = "普通 AI" + (current.rows == null ? "" : "   ·   " + rows.Count(x => x.ai) + " 个候选");
         UpdateEmpty();
     }
 
@@ -607,7 +609,8 @@ class RouteTray : Form {
         trayScan.Enabled = trayTop.Enabled = full.Enabled = top.Enabled = !paused && !u.busy && !stopped && u.rows != null;
         profile.Text = u.profile ?? "";
         stamp.Text = String.IsNullOrEmpty(u.updated) || u.updated == "—" ? "" : "上次完成  " + u.updated;
-        gem.Text = u.gemini ?? "—"; ai.Text = u.ai ?? "—";
+        gem.UpdateRoute(u.gemini, u.rows == null ? (int?)null : u.rows.Count(x => x.rank > 0), Outlet(u.gemini) != null);
+        ai.UpdateRoute(u.ai, u.rows == null ? (int?)null : u.rows.Count(x => x.ai), Outlet(u.ai) != null);
         string message = u.message ?? "正在启动…";
         status.Text = message + (u.total > 0 ? "    " + u.done + " / " + u.total : "");
         status.ForeColor = paused || u.busy ? Theme.Clay : message.StartsWith("正在监测") || message.StartsWith("已更新") ? Theme.Green : Theme.Red;

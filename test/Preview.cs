@@ -43,7 +43,7 @@ class Preview : RouteTray {
         }
     }
     void Data(int count,bool busy=false,bool paused=false,bool fail=false,bool swap=false){
-        var names=new[]{"日本 · 东京 01","日本 · 大阪 02","美国 · 洛杉矶 03","韩国 · 首尔 01","新加坡 · 滨海 02","加拿大 · 温哥华 01","澳大利亚 · 悉尼 07","日本 · 东京 04","荷兰 · 阿姆斯特丹 01","德国 · 法兰克福 02","韩国 · 首尔 05","英国 · 伦敦 01","新加坡 · 滨海 09"};
+        var names=new[]{"🇯🇵日本 · 东京 01","🇯🇵 日本 · 大阪 02","🇺🇸美国 · 洛杉矶 03","🇰🇷韩国 · 首尔 01","🇸🇬 新加坡 · 滨海 02","加拿大 · 温哥华 01","澳大利亚 · 悉尼 07","日本 · 东京 04","荷兰 · 阿姆斯特丹 01","德国 · 法兰克福 02","韩国 · 首尔 05","英国 · 伦敦 01","新加坡 · 滨海 09"};
         var region=new[]{"JP","JP","US","KR","SG","CA","AU","JP","NL","DE","KR","GB","SG"};
         var rows=Enumerable.Range(0,count).Select(i=>new {
             name=i<names.Length?names[i]:"日本 · 东京高速测试线路，长名称自动省略和完整详情 "+i,
@@ -66,16 +66,29 @@ class Preview : RouteTray {
         var grid=Read<RouteGrid>("table");
         int total=grid.Columns.Cast<DataGridViewColumn>().Where(c=>c.Visible).Sum(c=>c.Width);
         Require(total<=grid.ClientSize.Width+2,"horizontal overflow");
+        Require(grid.RowTemplate.Height==Ui.Px(40),"row DPI mismatch");
+        Require(grid.Columns[4].Visible,"latency missing at narrow width");
+        var gem=Read<OutletButton>("gem");
+        var ai=Read<OutletButton>("ai");
+        Require(gem.Visible && ai.Visible && gem.Right<=ai.Left && gem.Bottom<=grid.Top,"outlet layout");
         var label=Read<Control>("title");
         Require(label.Right<=Read<Control>("top").Left,"title overlap");
         Require(TextRenderer.MeasureText(label.Text,label.Font).Width<=label.Width,"title clipped");
-        Require(Read<Control>("records").Right<=Read<Control>("filter").Left,"filters overlap");
+        Require(Read<Control>("traffic").Right<=Read<Control>("filter").Left,"filters overlap");
         Require(Read<Control>("status").Right<Read<Control>("pause").Left,"footer overlap");
     }
     void Run(){
-        Open(this);ClientSize=new Size(1060,722);Data(42);CheckSize();
+        Bitmap flag;
+        Require(FlagIcon.Prepare("🇯🇵日本",out flag)=="日本" && flag!=null,"missing JP flag");
+        Require(FlagIcon.Prepare("🇸🇬 新加坡",out flag)=="新加坡" && flag!=null,"missing SG flag");
+        Require(FlagIcon.Prepare("🇿🇿测试",out flag)=="ZZ 测试" && flag==null,"missing flag fallback");
+        Require(FlagIcon.Prepare("线路 🇺🇸",out flag)=="线路 US" && flag==null,"inline flag fallback");
+        Require(FlagIcon.Prepare("日本 · 东京",out flag)=="日本 · 东京" && flag==null,"plain name changed");
+        Console.WriteLine("UI scale: {0:P0}",Ui.Scale);
+        Open(this);ClientSize=Ui.Size(1060,722);Data(42);CheckSize();
         RenderShot(this,"dashboard");
         var grid=Read<RouteGrid>("table");
+        Require((string)grid.Rows[0].Cells[1].Value=="🇯🇵日本 · 东京 01","raw name changed");
         var details=grid.Details;
         int opened=-1;
         grid.Details=i=>opened=i;
@@ -96,21 +109,22 @@ class Preview : RouteTray {
         Call("FilterBy",1);Require(grid.Rows.Count==6,"priority filter");
         Call("FilterBy",2);Require(grid.Rows.Count==10,"AI filter");
         Call("FilterBy",3);Require(grid.Rows.Count==32,"excluded filter");
+        Require(Read<OutletButton>("gem").Enabled && Read<OutletButton>("ai").Enabled,"hidden route details");
         Call("FilterBy",0);
-        ClientSize=new Size(1440,900);Data(42,true);
+        ClientSize=Ui.Size(1440,900);Data(42,true);
         CheckSize();RenderShot(this,"wide");
         foreach(int size in new[]{530,570,630,699,740,750,800,940,1000,1040,1100,1200}){
-            ClientSize=new Size(size,540);Application.DoEvents();CheckSize();
+            ClientSize=Ui.Size(size,540);Application.DoEvents();CheckSize();
         }
-        ClientSize=new Size(530,510);Data(42,false,true);RenderShot(this,"narrow");
+        ClientSize=Ui.Size(530,510);Data(42,false,true);RenderShot(this,"narrow");
         Call("SelectPage",true);RenderShot(this,"small-history");
         Call("SelectPage",false);Data(1);Call("FilterBy",3);RenderShot(this,"empty");
         Call("FilterBy",0);Data(0,false,false,true);RenderShot(this,"error");
-        ClientSize=new Size(1060,620);Data(42);Read<PaperButton>("records").PerformClick();RenderShot(this,"history");
+        ClientSize=Ui.Size(1060,620);Data(42);Read<PaperButton>("records").PerformClick();RenderShot(this,"history");
         Require(Read<RouteGrid>("history").Visible,"history not visible");
         Call("SelectPage",false);Data(0,true);RenderShot(this,"loading");
         // Verify Traffic Ledger tab in both Light & Dark mode
-        ClientSize=new Size(1080,740);
+        ClientSize=Ui.Size(1080,740);Data(42);
         Call("SelectTab",2);
         var panel=Read<TrafficPanel>("trafficPanel");
         var reportJson=new JavaScriptSerializer().Serialize(new {
@@ -129,9 +143,50 @@ class Preview : RouteTray {
             },
             subscriptions=new [] { "主订阅 120G", "备用订阅" }
         });
-        panel.ApplyReport(new JavaScriptSerializer().Deserialize<MeterReport>(reportJson));
+        var sample=new JavaScriptSerializer().Deserialize<MeterReport>(reportJson);
+        panel.ApplyReport(sample);
         Application.DoEvents();
         RenderShot(this,"traffic-light");
+        foreach (int size in new[]{530,750,840,1080}){
+            ClientSize=Ui.Size(size,740);Application.DoEvents();
+            var toolbar=panel.Controls.Cast<Control>().Where(c=>c.Visible && c.Top<Ui.Px(35)).ToArray();
+            foreach (var control in toolbar)
+                Require(!toolbar.Any(c=>c!=control && control.Bounds.IntersectsWith(c.Bounds)),"traffic toolbar overlap");
+            if(size==530)RenderShot(this,"traffic-narrow");
+        }
+        var ranking=panel.Controls.OfType<DataGridView>().Single();
+        var many=new JavaScriptSerializer().Deserialize<MeterReport>(reportJson);
+        many.rankings=Enumerable.Range(0,60).Select(i=>new MeterRankItem{name="程序 "+i,raw="app"+i}).ToArray();
+        panel.ApplyReport(many);
+        ranking.CurrentCell=ranking.Rows[19].Cells[1];
+        ranking.FirstDisplayedScrollingRowIndex=14;
+        Array.Reverse(many.rankings);
+        panel.ApplyReport(many);
+        Require(ranking.FirstDisplayedScrollingRowIndex==45 && ranking.CurrentRow.Index==40,"traffic anchor lost");
+        panel.ApplyReport(sample);
+        ClientSize=Ui.Size(530,510);
+        Application.DoEvents();
+        RenderShot(this,"traffic-compact");
+        var ranges=panel.Controls.OfType<SegmentedBar>().Single();
+        typeof(SegmentedBar).GetMethod("ProcessCmdKey",Flags).Invoke(ranges,new object[]{new Message(),Keys.Right});
+        Require(ranges.AccessibleName.Contains("昨天"),"range keyboard");
+        ranges.SelectRange(6);
+        ClientSize=Ui.Size(530,430);
+        var enter=new KeyEventArgs(Keys.Enter);
+        typeof(DataGridView).GetMethod("OnKeyDown",Flags).Invoke(ranking,new object[]{enter});
+        Application.DoEvents();
+        Require(enter.Handled && panel.Controls.OfType<FlowLayoutPanel>().Single().Visible,"ranking keyboard drill");
+        Require(ranking.Height>=ranking.ColumnHeadersHeight+ranking.RowTemplate.Height && ranking.Bottom<=panel.Height,"short window hides ranking");
+        var filtered=new JavaScriptSerializer().Deserialize<MeterReport>(reportJson);
+        filtered.rankings=new[]{new MeterRankItem{name="example.com",raw="example.com",total=915000000L,d=820000000L,u=95000000L,share=1.0}};
+        filtered.filteredTotal=915000000L;
+        panel.ApplyReport(filtered);
+        RenderShot(this,"traffic-minimum");
+        panel.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<PaperButton>().Single().PerformClick();
+        panel.Controls.OfType<PaperButton>().Single(c=>c.Text=="应用").PerformClick();
+        ranges.SelectRange(1);
+        ClientSize=Ui.Size(1080,740);
+        panel.ApplyReport(sample);
         Theme.SetDark(true);App.GetMethod("ApplyTheme",Flags).Invoke(this,null);
         Application.DoEvents();
         RenderShot(this,"traffic-dark");
@@ -155,7 +210,7 @@ class Preview : RouteTray {
             }
             using(var d=Sheet.Settings(output,@"Software\Example\Missing")){Open(d);RenderShot(d,"settings");}
             using(var d=Sheet.Note("导入全局覆写","在 Clash Party 中导入本地文件 MihomoAIRoute.js。\r\n启用全局覆写并重新应用配置，监测将自动开始。","打开目录",true)){Open(d);RenderShot(d,"note");}
-            using(var d=Sheet.Details("日本 · 东京 01","JP","入选","1","85 ms","2080 ms","1860 / 1982 / 2150 ms","三轮通过")){Open(d);RenderShot(d,"details");}
+            using(var d=Sheet.Details("🇯🇵日本 · 东京 01","JP","入选","1","85 ms","2080 ms","1860 / 1982 / 2150 ms","三轮通过")){Open(d);RenderShot(d,"details");}
             using(var d=new TrafficSettingsSheet(new MeterSettings(), new[]{"主订阅 120G","备用订阅"})){Open(d);RenderShot(d,"traffic-settings");}
         }catch(Exception ex){Console.Error.WriteLine(ex);Environment.ExitCode=1;}
     }

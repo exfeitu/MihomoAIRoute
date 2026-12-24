@@ -2,6 +2,7 @@ node_modules/
 dist/
 data/
 build/ui/
+build/flags/
 *.zip
 *.exe
 *.pdb

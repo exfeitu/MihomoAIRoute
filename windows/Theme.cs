@@ -70,13 +70,13 @@ internal static class Theme {
     }
 
     static Color Hex(string s) { return ColorTranslator.FromHtml("#" + s); }
-    internal static readonly Font Body = Face(10f), Small = Face(9.2f), Tiny = Face(8.8f), Medium = Face(10f, true),
-        Em = Face(12.2f, true), Heading = Face(14.5f, true), Metric = Face(17f, true),
-        Brand = new Font("Georgia", 14.5f, FontStyle.Bold),
-        Number = new Font("Consolas", 10.5f), NumberSmall = new Font("Consolas", 9.6f);
+    internal static readonly Font Body = Face(14), Small = Face(13), Tiny = Face(12), Medium = Face(14, true),
+        Em = Face(16, true), Heading = Face(19, true), Metric = Face(22, false, "Segoe UI Semibold"),
+        Brand = Face(20, false, "Georgia"), Number = Face(14, false, "Segoe UI"),
+        NumberSmall = Face(13, false, "Segoe UI");
 
-    static Font Face(float pt, bool bold = false) {
-        return new Font("Microsoft YaHei UI", pt, bold ? FontStyle.Bold : FontStyle.Regular);
+    static Font Face(float size, bool bold = false, string family = "Microsoft YaHei UI") {
+        return new Font(family, size * Ui.Scale, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
     }
 
     internal static string FormatBytes(long bytes) {
@@ -100,7 +100,7 @@ internal static class Theme {
     }
 
     internal static Label Label(Control host, string text, Font font, Color color) {
-        var label = new Label {
+        var label = new PaperLabel {
             Text = text, ForeColor = color, Font = font, AutoEllipsis = true,
             TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false
         };
@@ -122,17 +122,36 @@ internal static class Theme {
         }
     }
 
-    internal static void DrawPill(Graphics g, Rectangle cell, string text, Font font, Color fg, Color bg, bool centered = true) {
-        var sz = TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPadding);
-        int pw = Math.Min(cell.Width - 8, sz.Width + 16);
-        int ph = Math.Min(cell.Height - 10, 24);
-        int px = centered ? cell.Left + (cell.Width - pw) / 2 : cell.Left + 6;
-        int py = cell.Top + (cell.Height - ph) / 2;
-        var pr = new Rectangle(px, py, pw, ph);
+    internal static void PaintCell(DataGridViewCellPaintingEventArgs e, bool text = true) {
+        bool header = e.RowIndex < 0;
+        var rect = e.CellBounds;
+        var style = e.CellStyle;
+        bool selected = !header && (e.State & DataGridViewElementStates.Selected) != 0;
+        using (var bg = new SolidBrush(selected ? style.SelectionBackColor : style.BackColor))
+            e.Graphics.FillRectangle(bg, rect);
+        using (var rule = new Pen(header ? Line : Color.FromArgb(140, Line)))
+            e.Graphics.DrawLine(rule, rect.Left, rect.Bottom - 1, rect.Right - 1, rect.Bottom - 1);
+        if (text) {
+            var align = style.Alignment == DataGridViewContentAlignment.MiddleRight ? StringAlignment.Far :
+                style.Alignment == DataGridViewContentAlignment.MiddleCenter ? StringAlignment.Center : StringAlignment.Near;
+            rect.Inflate(-Ui.Px(align == StringAlignment.Center ? 2 : 8), 0);
+            Ui.Text(e.Graphics, Convert.ToString(e.FormattedValue), style.Font, rect,
+                selected ? style.SelectionForeColor : style.ForeColor, align);
+        }
+        e.Handled = true;
+    }
+
+    internal static void DrawWarning(Graphics g, Rectangle cell, string text) {
+        var font = Small;
+        int pw = Math.Min(cell.Width - Ui.Px(8), TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPadding).Width + Ui.Px(16));
+        int ph = Math.Min(cell.Height - Ui.Px(10), Ui.Px(23));
+        int px = cell.Left + Ui.Px(6);
+        var pr = new Rectangle(px, cell.Top + (cell.Height - ph) / 2, pw, ph);
+        var saved = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        Box(g, pr, ph / 2, bg, bg);
-        TextRenderer.DrawText(g, text, font, pr, fg,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        Box(g, pr, Ui.Px(5), RedSoft, RedSoft);
+        Ui.Text(g, text, font, pr, Red, StringAlignment.Center);
+        g.Restore(saved);
     }
 
     internal static void Glyph(Graphics g, string kind, int x, int y, Color color) {
@@ -182,13 +201,13 @@ internal static class Theme {
     internal static ContextMenuStrip Menu() {
         return new ContextMenuStrip {
             Renderer = new PaperMenu(), ShowImageMargin = false, Font = Body,
-            Padding = new Padding(5), BackColor = Surface, ForeColor = Ink
+            Padding = new Padding(Ui.Px(5)), BackColor = Surface, ForeColor = Ink
         };
     }
 
     internal static ToolStripMenuItem Item(ContextMenuStrip menu, string text, Action run, int width = 224) {
         var entry = new ToolStripMenuItem(text, null, (s, e) => { if (run != null) run(); }) {
-            AutoSize = false, Width = width, Height = 34, Padding = new Padding(8, 0, 8, 0)
+            AutoSize = false, Width = Ui.Px(width), Height = Ui.Px(34), Padding = new Padding(Ui.Px(8), 0, Ui.Px(8), 0)
         };
         menu.Items.Add(entry);
         return entry;
@@ -202,16 +221,58 @@ internal static class Theme {
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
             if (e.Item.Selected && e.Item.Enabled) {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                Box(e.Graphics, new Rectangle(2, 1, e.Item.Width - 4, e.Item.Height - 2), 6, Sand, Sand);
+                Box(e.Graphics, new Rectangle(Ui.Px(2), Ui.Px(1), e.Item.Width - Ui.Px(4), e.Item.Height - Ui.Px(2)), Ui.Px(6), Sand, Sand);
             }
         }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
-            e.TextColor = e.Item.Enabled ? Ink : Quiet;
-            base.OnRenderItemText(e);
+            var rect = new Rectangle(Ui.Px(12), 0, e.Item.Width - Ui.Px(24), e.Item.Height);
+            Ui.Text(e.Graphics, e.Text, e.TextFont, rect, e.Item.Enabled ? Ink : Quiet);
         }
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) {
-            using (var p = new Pen(Line)) e.Graphics.DrawLine(p, 10, 3, e.Item.Width - 10, 3);
+            using (var p = new Pen(Line)) e.Graphics.DrawLine(p, Ui.Px(10), e.Item.Height / 2, e.Item.Width - Ui.Px(10), e.Item.Height / 2);
         }
+    }
+}
+
+// The two live routes stay side by side even when the ranking is filtered.
+internal sealed class OutletButton : Button {
+    readonly string service;
+    string caption;
+    bool hot;
+
+    internal OutletButton(Control host, string name) {
+        service = caption = name;
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        UseMnemonic = false;
+        Font = Theme.Em;
+        DoubleBuffered = true;
+        Text = "—";
+        Enabled = false;
+        host.Controls.Add(this);
+    }
+
+    internal void UpdateRoute(string route, int? count, bool available) {
+        caption = service + (count.HasValue ? "   ·   " + count + " 个候选" : "");
+        Text = String.IsNullOrEmpty(route) ? "—" : route;
+        AccessibleName = caption + "，当前出口 " + Text + (available ? "，查看详情" : "");
+        Enabled = available;
+        Cursor = available ? Cursors.Hand : Cursors.Default;
+        Invalidate();
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hot = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = false; Invalidate(); }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics;
+        Ui.Canvas(g);
+        int w = Ui.Dip(Width), h = Ui.Dip(Height);
+        g.Clear(Theme.Paper);
+        if (Enabled && hot) Theme.Box(g, new Rectangle(0, 0, w, h), 8, Theme.Sand, Theme.Sand);
+        if (Focused && ShowFocusCues) Theme.Box(g, new Rectangle(0, 0, w, h), 8, Theme.Warm, Theme.Clay);
+        Ui.Caption(g, caption, Theme.Small, new Rectangle(8, 3, w - 16, 20), Theme.Quiet);
+        Ui.Caption(g, Text, Font, new Rectangle(8, 23, w - (Enabled ? 38 : 16), 26), Theme.Ink);
+        if (Enabled) Theme.Glyph(g, "next", w - 24, (h - 16) / 2, hot ? Theme.Clay : Theme.Quiet);
     }
 }
 
@@ -241,39 +302,40 @@ internal class PaperButton : Button {
     protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); pressed = false; Invalidate(); }
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Ui.Canvas(g);
+        int width = Ui.Dip(Width), height = Ui.Dip(Height);
         bool primary = style == "primary", tab = style == "tab", wire = style == "outline", chip = style == "chip",
             toggle = style == "toggle" || AccessibleRole == AccessibleRole.CheckButton;
-        Color fg = !Enabled ? Theme.Quiet : primary ? Color.White : chip ? Theme.Clay : tab && !active ? Theme.Quiet : Theme.Ink;
+        Color fg = !Enabled ? Theme.Quiet : primary ? (Theme.Dark ? Theme.Paper : Color.White) : chip ? Theme.Clay : tab && !active ? Theme.Quiet : Theme.Ink;
         Color bg = Parent != null ? Parent.BackColor : Theme.Paper;
         if (wire) bg = active ? Theme.Warm : Theme.Surface;
         if (chip) bg = Theme.Warm;
         if (hot && Enabled) bg = pressed ? Theme.Line : Theme.Sand;
         if (primary) bg = !Enabled ? Theme.Sand : hot ? Color.FromArgb(165, 68, 40) : Theme.Clay;
         g.Clear(Parent != null ? Parent.BackColor : Theme.Paper);
-        var bounds = ClientRectangle;
+        var bounds = new Rectangle(0, 0, width, height);
         if (tab) bounds.Inflate(0, -4);
         Theme.Box(g, bounds, 8, bg, (wire || chip) ? (active ? Theme.Clay : Theme.Line) : bg);
-        if (tab && active) using (var p = new Pen(Theme.Clay, 2)) g.DrawLine(p, 8, Height - 2, Width - 8, Height - 2);
+        if (tab && active) using (var p = new Pen(Theme.Clay, 2)) g.DrawLine(p, 8, height - 2, width - 8, height - 2);
         var font = tab && active ? Theme.Medium : Font;
-        int w = TextRenderer.MeasureText(Text, font, Size.Empty, TextFormatFlags.NoPadding).Width;
+        int w = Ui.Dip(TextRenderer.MeasureText(Text, font, Size.Empty, TextFormatFlags.NoPadding).Width);
         bool trailing = glyph == "down";
         int iw = String.IsNullOrEmpty(glyph) ? 0 : Text.Length == 0 ? 16 : 22;
-        int x = trailing ? 10 : Math.Max(4, (Width - w - iw) / 2);
-        if (iw > 0) Theme.Glyph(g, glyph, trailing ? Width - 22 : x, (Height - 16) / 2, trailing ? Theme.Quiet : fg);
+        int x = trailing ? 10 : Math.Max(4, (width - w - iw) / 2);
+        if (iw > 0) Theme.Glyph(g, glyph, trailing ? width - 22 : x, (height - 16) / 2, trailing ? Theme.Quiet : fg);
         var rect = trailing
-            ? new Rectangle(10, 0, Math.Max(10, Width - 34), Height)
+            ? new Rectangle(10, 0, Math.Max(10, width - 34), height)
             : iw == 0 && !toggle
-                ? new Rectangle(4, 0, Width - 8, Height)
-                : new Rectangle(x + iw, 0, Width - x - iw - 2, Height);
+                ? new Rectangle(4, 0, width - 8, height)
+                : new Rectangle(x + iw, 0, width - x - iw - 2, height);
         if (toggle) {
-            rect = new Rectangle(12, 0, Width - 72, Height);
-            Theme.Box(g, new Rectangle(Width - 50, Height / 2 - 11, 39, 22), 10, active ? Theme.Clay : Theme.Quiet, active ? Theme.Clay : Theme.Quiet);
-            g.FillEllipse(Brushes.White, Width - (active ? 30 : 47), Height / 2 - 8, 16, 16);
+            rect = new Rectangle(12, 0, width - 72, height);
+            Theme.Box(g, new Rectangle(width - 50, height / 2 - 11, 39, 22), 10, active ? Theme.Clay : Theme.Quiet, active ? Theme.Clay : Theme.Quiet);
+            g.FillEllipse(Brushes.White, width - (active ? 30 : 47), height / 2 - 8, 16, 16);
         }
-        var align = (iw == 0 && !toggle && !trailing) ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left;
-        if (Text.Length > 0) TextRenderer.DrawText(g, Text, font, rect, fg, align | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
-        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), fg, bg);
+        var align = (iw == 0 && !toggle && !trailing) ? StringAlignment.Center : StringAlignment.Near;
+        if (Text.Length > 0) Ui.Caption(g, Text, font, rect, fg, align);
+        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(new Rectangle(0, 0, width, height), -4, -4), fg, bg);
     }
 }
 
@@ -303,6 +365,7 @@ internal sealed class PaperSelect : Control {
         DoubleBuffered = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
         host.Controls.Add(this);
+        AccessibleName = placeholderText;
         Click += (s, e) => OpenMenu();
     }
 
@@ -318,10 +381,18 @@ internal sealed class PaperSelect : Control {
 
     internal bool HasItems { get { return items.Count > 0; } }
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys key) {
+        if (key == Keys.Space || key == Keys.Enter || key == (Keys.Alt | Keys.Down)) {
+            OpenMenu();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, key);
+    }
+
     void OpenMenu() {
         if (!Enabled || items.Count == 0) return;
         menu.Items.Clear();
-        int menuW = Math.Max(Width, 180);
+        int menuW = Math.Max(Ui.Dip(Width), 180);
         foreach (var it in items) {
             string val = it;
             string display = string.IsNullOrEmpty(val) ? placeholder : val;
@@ -334,7 +405,7 @@ internal sealed class PaperSelect : Control {
             }, menuW);
             if (val == selectedValue) mi.Font = Theme.Medium;
         }
-        menu.Show(this, new Point(0, Height + 4));
+        menu.Show(this, new Point(0, Height + Ui.Px(4)));
     }
 
     protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hot = true; Invalidate(); }
@@ -342,16 +413,16 @@ internal sealed class PaperSelect : Control {
 
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Ui.Canvas(g);
+        int width = Ui.Dip(Width), height = Ui.Dip(Height);
         g.Clear(Parent != null ? Parent.BackColor : Theme.Paper);
         Color bg = !Enabled ? Theme.Sand : hot ? Theme.Sand : Theme.Surface;
         Color edge = Focused ? Theme.Clay : Theme.Line;
-        Theme.Box(g, ClientRectangle, 8, bg, edge);
+        Theme.Box(g, new Rectangle(0, 0, width, height), 8, bg, edge);
         string text = string.IsNullOrEmpty(selectedValue) ? placeholder : selectedValue;
         Color fg = !Enabled || string.IsNullOrEmpty(selectedValue) ? Theme.Quiet : Theme.Ink;
-        TextRenderer.DrawText(g, text, Font, new Rectangle(11, 0, Math.Max(10, Width - 32), Height), fg,
-            TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
-        Theme.Glyph(g, "down", Width - 22, (Height - 16) / 2, Theme.Quiet);
+        Ui.Caption(g, text, Font, new Rectangle(11, 0, Math.Max(10, width - 32), height), fg);
+        Theme.Glyph(g, "down", width - 22, (height - 16) / 2, Theme.Quiet);
     }
 
     protected override void Dispose(bool disposing) {
@@ -371,6 +442,7 @@ internal sealed class SegmentedBar : Control {
         this.keys = keys;
         this.labels = labels;
         selectedIndex = initialIndex;
+        AccessibleName = "时间范围，" + labels[selectedIndex];
         Font = Theme.Small;
         Cursor = Cursors.Hand;
         DoubleBuffered = true;
@@ -379,8 +451,9 @@ internal sealed class SegmentedBar : Control {
     }
 
     int HitTest(int x) {
-        if (keys.Length == 0 || Width <= 6) return -1;
-        float segW = (float)(Width - 6) / keys.Length;
+        x = Ui.Dip(x);
+        if (keys.Length == 0 || Ui.Dip(Width) <= 6) return -1;
+        float segW = (float)(Ui.Dip(Width) - 6) / keys.Length;
         int idx = (int)((x - 3) / segW);
         return idx >= 0 && idx < keys.Length ? idx : -1;
     }
@@ -393,30 +466,43 @@ internal sealed class SegmentedBar : Control {
     protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hoverIndex = -1; Invalidate(); }
     protected override void OnMouseClick(MouseEventArgs e) {
         base.OnMouseClick(e);
-        int idx = HitTest(e.X);
-        if (idx >= 0 && idx != selectedIndex) {
-            selectedIndex = idx;
-            Invalidate();
-            if (SelectionChanged != null) SelectionChanged(keys[idx]);
-        }
+        if (e.Button == MouseButtons.Left) SelectRange(HitTest(e.X));
     }
+
+    internal void SelectRange(int idx) {
+        if (idx < 0 || idx >= keys.Length || idx == selectedIndex) return;
+        selectedIndex = idx;
+        AccessibleName = "时间范围，" + labels[idx];
+        Invalidate();
+        if (SelectionChanged != null) SelectionChanged(keys[idx]);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys key) {
+        if (key == Keys.Left || key == Keys.Right) {
+            SelectRange(selectedIndex + (key == Keys.Left ? -1 : 1));
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, key);
+    }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
 
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Ui.Canvas(g);
+        int width = Ui.Dip(Width), height = Ui.Dip(Height);
         g.Clear(Parent != null ? Parent.BackColor : Theme.Paper);
-        Theme.Box(g, ClientRectangle, 8, Theme.Sand, Theme.Sand);
+        Theme.Box(g, new Rectangle(0, 0, width, height), 8, Theme.Sand, Theme.Sand);
         if (keys.Length == 0) return;
-        float segW = (float)(Width - 6) / keys.Length;
+        float segW = (float)(width - 6) / keys.Length;
         for (int i = 0; i < keys.Length; i++) {
-            var r = new Rectangle((int)(3 + i * segW), 3, Math.Max(10, (int)segW), Height - 6);
+            var r = new Rectangle((int)(3 + i * segW), 3, Math.Max(10, (int)segW), height - 6);
             if (i == selectedIndex) {
-                Theme.Box(g, r, 6, Theme.Surface, Theme.Line);
+                Theme.Box(g, r, 6, Theme.Surface, Focused && ShowFocusCues ? Theme.Clay : Theme.Line);
             }
             Color fg = i == selectedIndex ? Theme.Ink : i == hoverIndex ? Theme.Ink : Theme.Quiet;
             Font f = i == selectedIndex ? Theme.Medium : Font;
-            TextRenderer.DrawText(g, labels[i], f, r, fg,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            Ui.Caption(g, labels[i], f, r, fg, StringAlignment.Center);
         }
     }
 }

@@ -27,19 +27,19 @@ internal sealed class TrafficSettingsSheet : Sheet {
 
     internal TrafficSettingsSheet(MeterSettings current, string[] knownSubs) : base("流量统计与预算设置", 360, "保存", true) {
         working = Clone(current);
-        ClientSize = new Size(500, 360);
-        confirm.SetBounds(370, 296, 104, 38);
-        if (CancelButton is Control) ((Control)CancelButton).SetBounds(278, 296, 82, 38);
+        ClientSize = Ui.Size(500, 360);
+        confirm.Place(370, 296, 104, 38);
+        if (CancelButton is Control) ((Control)CancelButton).Place(278, 296, 82, 38);
 
         int y = 68;
         RowInput("数据保留天数 (7-3650)", retentionBox, working.retentionDays.ToString(), y, 120);
 
         y += 50;
-        Theme.Label(this, "订阅月度预算与重置日（留空则自动读取服务商信息）", Theme.Medium, Theme.Ink).SetBounds(inset, y, 448, 24);
+        Theme.Label(this, "订阅月度预算与重置日（留空则自动读取服务商信息）", Theme.Medium, Theme.Ink).Place(inset, y, 448, 24);
         y += 32;
-        Theme.Label(this, "选择订阅", Theme.Small, Theme.Quiet).SetBounds(inset, y, 120, 32);
+        Theme.Label(this, "选择订阅", Theme.Small, Theme.Quiet).Place(inset, y, 120, 32);
         subSelect = new PaperSelect(this, "暂无订阅");
-        subSelect.SetBounds(160, y, 314, 32);
+        subSelect.Place(160, y, 314, 32);
 
         var subList = new List<string>();
         if (knownSubs != null) {
@@ -95,20 +95,20 @@ internal sealed class TrafficSettingsSheet : Sheet {
     }
 
     void RowInput(string label, TextBox box, string initial, int y, int boxWidth) {
-        Theme.Label(this, label, Theme.Small, Theme.Quiet).SetBounds(inset, y, 280, 32);
+        Theme.Label(this, label, Theme.Small, Theme.Quiet).Place(inset, y, 280, 32);
         MakeBox(box, 500 - inset - boxWidth, y, boxWidth, initial);
     }
 
     void MakeBox(TextBox box, int x, int y, int width, string initial) {
         var panel = new Panel { BackColor = Theme.Paper };
         Controls.Add(panel);
-        panel.SetBounds(x, y, width, 32);
+        panel.Place(x, y, width, 32);
         panel.Paint += (s, e) => {
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            Theme.Box(e.Graphics, panel.ClientRectangle, 8, Theme.Surface, box.Focused ? Theme.Clay : Theme.Line);
+            Theme.Box(e.Graphics, panel.ClientRectangle, Ui.Px(8), Theme.Surface, box.Focused ? Theme.Clay : Theme.Line);
         };
         panel.Controls.Add(box);
-        box.SetBounds(10, 6, width - 20, 20);
+        box.Place(10, 6, width - 20, 20);
         box.BorderStyle = BorderStyle.None;
         box.BackColor = Theme.Surface;
         box.ForeColor = Theme.Ink;
