@@ -106,4 +106,19 @@ npm run build
 
 托盘前端通过标准输入输出与本地检测进程通信，不额外暴露管理端口。退出托盘后可使用 `node src/engine.js check` 查看状态，`top` 或 `full` 会执行真实检测并提交通过校验的结果。请勿公开命令输出中的节点名称。
 
+## 发布 Windows 版本
+
+在包含发布工作流的目标提交上创建一个新标签并推送到 GitHub。例如，发布 `v0.3.0` 时运行
+
+```powershell
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+仅新推送的 `v主版本.次版本.修订号` 标签触发发布。每段取值为 0 到 65534，不加前导零。工作流在临时工作区用标签设置程序版本，无需手改 `package.json`。普通分支推送不会发布。
+
+GitHub Actions 在 Windows 上运行自动化测试、界面检查和构建。校验通过后，工作流创建 GitHub Release，附上 Windows x64 便携包、`SHA256SUMS.txt` 和自动生成的更新说明。失败时可在 **Actions → Windows Release** 查看日志。
+
+只想试打包时，在 **Actions → Windows Release → Run workflow** 填写模拟版本号。手动运行只生成保留 7 天的 `windows-x64` 构建产物，不创建标签或 Release。
+
 [MIT License](LICENSE) · 独立项目，与 Clash Party、Mihomo 和所列服务无隶属关系。
