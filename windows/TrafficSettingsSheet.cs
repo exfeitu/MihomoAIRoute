@@ -6,6 +6,7 @@ using System.Windows.Forms;
 internal sealed class MeterSubSetting {
     public double? budgetGB;
     public int? resetDay;
+    public string billingMode;
 }
 
 internal sealed class MeterSettings {
@@ -18,24 +19,26 @@ internal sealed class MeterSettings {
 
 internal sealed class TrafficSettingsSheet : Sheet {
     readonly TextBox retentionBox = new TextBox();
-    readonly PaperSelect subSelect;
+    const string Auto = "自动识别", Monthly = "按月重置", Usage = "按量计费";
+    readonly PaperSelect subSelect, modeSelect;
+    readonly Label resetLabel, hint;
     readonly TextBox subBudgetBox = new TextBox(), subResetBox = new TextBox();
     readonly MeterSettings working;
     string currentSub = "";
 
     internal MeterSettings Result { get { return working; } }
 
-    internal TrafficSettingsSheet(MeterSettings current, string[] knownSubs) : base("流量统计与预算设置", 360, "保存", true) {
+    internal TrafficSettingsSheet(MeterSettings current, string[] knownSubs) : base("流量统计与预算设置", 424, "保存", true) {
         working = Clone(current);
-        ClientSize = Ui.Size(500, 360);
-        confirm.Place(370, 296, 104, 38);
-        if (CancelButton is Control) ((Control)CancelButton).Place(278, 296, 82, 38);
+        ClientSize = Ui.Size(500, 424);
+        confirm.Place(370, 360, 104, 38);
+        if (CancelButton is Control) ((Control)CancelButton).Place(278, 360, 82, 38);
 
         int y = 68;
         RowInput("数据保留天数 (7-3650)", retentionBox, working.retentionDays.ToString(), y, 120);
 
         y += 50;
-        Theme.Label(this, "订阅月度预算与重置日（留空则自动读取服务商信息）", Theme.Medium, Theme.Ink).Place(inset, y, 448, 24);
+        Theme.Label(this, "订阅计费与额度", Theme.Medium, Theme.Ink).Place(inset, y, 448, 24);
         y += 32;
         Theme.Label(this, "选择订阅", Theme.Small, Theme.Quiet).Place(inset, y, 120, 32);
         subSelect = new PaperSelect(this, "暂无订阅");
@@ -54,12 +57,22 @@ internal sealed class TrafficSettingsSheet : Sheet {
         }
 
         y += 44;
-        RowInput("月度预算 (GiB)", subBudgetBox, "", y, 120);
+        Theme.Label(this, "计费方式", Theme.Small, Theme.Quiet).Place(inset, y, 120, 32);
+        modeSelect = new PaperSelect(this, "计费方式");
+        modeSelect.Place(160, y, 314, 32);
+        modeSelect.SetItems(new[] { Auto, Monthly, Usage }, Auto);
+        modeSelect.SelectionChanged = val => UpdateMode();
         y += 42;
-        RowInput("每月重置日 (1-31)", subResetBox, "", y, 120);
+        RowInput("总额度 (GiB)　留空用订阅额度", subBudgetBox, "", y, 120);
+        y += 42;
+        resetLabel = Theme.Label(this, "每月重置日 (1–31)　可选", Theme.Small, Theme.Quiet);
+        resetLabel.Place(inset, y, 300, 32);
+        MakeBox(subResetBox, 354, y, 120, "");
+        hint = Theme.Label(this, "", Theme.Tiny, Theme.Quiet);
+        hint.Place(inset, y + 38, 448, 24);
 
         subSelect.SelectionChanged = val => {
-            SaveCurrentSub();
+            if (!SaveCurrentSub()) { subSelect.SelectedValue = currentSub; return; }
             currentSub = val ?? "";
             LoadCurrentSub();
         };
@@ -68,7 +81,8 @@ internal sealed class TrafficSettingsSheet : Sheet {
             currentSub = subList[0];
             LoadCurrentSub();
         } else {
-            subSelect.Enabled = subBudgetBox.Enabled = subResetBox.Enabled = false;
+            subSelect.Enabled = modeSelect.Enabled = subBudgetBox.Enabled = false;
+            UpdateMode();
         }
 
         confirm.DialogResult = DialogResult.None;
@@ -79,13 +93,14 @@ internal sealed class TrafficSettingsSheet : Sheet {
         var c = new MeterSettings();
         if (src == null) return c;
         c.retentionDays = src.retentionDays;
-        c.alertsEnabled = false;
+        c.alertsEnabled = src.alertsEnabled;
         c.darkMode = src.darkMode;
         c.autoRefresh = src.autoRefresh;
         c.subscriptions = new Dictionary<string, MeterSubSetting>();
         if (src.subscriptions != null) {
             foreach (var kv in src.subscriptions) {
                 c.subscriptions[kv.Key] = new MeterSubSetting {
+                    billingMode = kv.Value != null ? kv.Value.billingMode : null,
                     budgetGB = kv.Value != null ? kv.Value.budgetGB : null,
                     resetDay = kv.Value != null ? kv.Value.resetDay : null
                 };
@@ -118,35 +133,60 @@ internal sealed class TrafficSettingsSheet : Sheet {
         box.LostFocus += (s, e) => panel.Invalidate();
     }
 
-    void LoadCurrentSub() {
-        MeterSubSetting cfg;
-        if (!string.IsNullOrEmpty(currentSub) && working.subscriptions != null && working.subscriptions.TryGetValue(currentSub, out cfg) && cfg != null) {
-            subBudgetBox.Text = cfg.budgetGB.HasValue ? cfg.budgetGB.Value.ToString("0.##") : "";
-            subResetBox.Text = cfg.resetDay.HasValue ? cfg.resetDay.Value.ToString() : "";
-        } else {
-            subBudgetBox.Text = "";
-            subResetBox.Text = "";
-        }
+    void UpdateMode() {
+        bool monthly = modeSelect.SelectedValue == Monthly;
+        resetLabel.Visible = subResetBox.Parent.Visible = monthly;
+        hint.Place(inset, monthly ? 316 : 278, 448, 24);
+        hint.ForeColor = Theme.Quiet;
+        hint.Text = monthly ? "留空使用订阅的重置倒计时。到期更早时，按到期日计算。"
+            : modeSelect.SelectedValue == Usage ? "流量按量扣减。按最近 7 天的本机记录估算可用时间。"
+            : "有重置倒计时才按月计算。其他套餐请选择计费方式。";
     }
 
-    void SaveCurrentSub() {
-        if (string.IsNullOrEmpty(currentSub)) return;
-        double b;
-        int r;
-        double? budget = double.TryParse(subBudgetBox.Text.Trim(), out b) && b > 0 ? (double?)b : null;
-        int? reset = int.TryParse(subResetBox.Text.Trim(), out r) && r >= 1 && r <= 31 ? (int?)r : null;
-        if (budget.HasValue || reset.HasValue) {
-            working.subscriptions[currentSub] = new MeterSubSetting { budgetGB = budget, resetDay = reset };
-        } else {
-            working.subscriptions.Remove(currentSub);
+    void LoadCurrentSub() {
+        MeterSubSetting cfg;
+        if (!working.subscriptions.TryGetValue(currentSub, out cfg) || cfg == null) cfg = new MeterSubSetting();
+        modeSelect.SelectedValue = cfg.billingMode == "usage" ? Usage :
+            cfg.billingMode == "monthly" || cfg.resetDay.HasValue ? Monthly : Auto;
+        subBudgetBox.Text = cfg.budgetGB.ToString();
+        subResetBox.Text = cfg.resetDay.ToString();
+        UpdateMode();
+    }
+
+    bool Invalid(TextBox box, string error) {
+        hint.ForeColor = Theme.Red;
+        hint.Text = error;
+        box.Focus();
+        box.SelectAll();
+        return false;
+    }
+
+    bool SaveCurrentSub() {
+        if (string.IsNullOrEmpty(currentSub)) return true;
+        var cfg = new MeterSubSetting();
+        cfg.billingMode = modeSelect.SelectedValue == Usage ? "usage" :
+            modeSelect.SelectedValue == Monthly ? "monthly" : "auto";
+        if (subBudgetBox.Text.Trim() != "") {
+            double b;
+            if (!double.TryParse(subBudgetBox.Text.Trim(), out b) || !(b > 0 && b <= 100000))
+                return Invalid(subBudgetBox, "总额度应大于 0 且不超过 100000 GiB，也可以留空。");
+            cfg.budgetGB = b;
         }
+        if (cfg.billingMode == "monthly" && subResetBox.Text.Trim() != "") {
+            int r;
+            if (!int.TryParse(subResetBox.Text.Trim(), out r) || r < 1 || r > 31)
+                return Invalid(subResetBox, "重置日请输入 1 到 31 的整数，也可以留空。");
+            cfg.resetDay = r;
+        }
+        if (cfg.billingMode == "auto" && !cfg.budgetGB.HasValue) working.subscriptions.Remove(currentSub);
+        else working.subscriptions[currentSub] = cfg;
+        return true;
     }
 
     void SaveAndClose() {
-        SaveCurrentSub();
+        if (!SaveCurrentSub()) return;
         int n;
         if (int.TryParse(retentionBox.Text.Trim(), out n)) working.retentionDays = Math.Max(7, Math.Min(3650, n));
-        working.alertsEnabled = false;
         DialogResult = DialogResult.OK;
         Close();
     }

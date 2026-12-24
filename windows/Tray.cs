@@ -57,6 +57,7 @@ class RouteTray : Form {
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     readonly object stdinLock = new object();
     readonly NotifyIcon icon = new NotifyIcon();
+    readonly Icon headerIcon;
     readonly ToolTip hint = new ToolTip();
     readonly RouteGrid table, history;
     readonly TrafficPanel trafficPanel;
@@ -86,7 +87,9 @@ class RouteTray : Form {
         AutoScaleMode = AutoScaleMode.None; Font = Theme.Body;
         BackColor = Theme.Paper; ForeColor = Theme.Ink;
         DoubleBuffered = true; ResizeRedraw = true;
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        using (var stream = typeof(RouteTray).Assembly.GetManifestResourceStream("tray.ico"))
+            Icon = new Icon(stream, SystemInformation.IconSize);
+        headerIcon = new Icon(Icon, Ui.Size(26, 26));
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = Ui.Size(546, 470);
         var space = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -154,8 +157,7 @@ class RouteTray : Form {
         trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = false;
 
         icon.Text = Text;
-        using (var stream = typeof(RouteTray).Assembly.GetManifestResourceStream("tray.ico"))
-            icon.Icon = new Icon(stream, SystemInformation.SmallIconSize);
+        icon.Icon = new Icon(Icon, SystemInformation.SmallIconSize);
         icon.ContextMenuStrip = tray;
         icon.DoubleClick += (s, e) => OpenPanel();
         FormClosing += (s, e) => {
@@ -177,6 +179,7 @@ class RouteTray : Form {
             var trayImage = icon.Icon;
             icon.Dispose();
             if (trayImage != null) trayImage.Dispose();
+            if (headerIcon != null) headerIcon.Dispose();
             hint.Dispose(); filters.Dispose(); tray.Dispose();
             if (child != null) child.Dispose();
         }
@@ -221,11 +224,12 @@ class RouteTray : Form {
         base.OnPaint(e);
         if (table == null) return;
         var g = e.Graphics;
+        g.DrawIcon(headerIcon, new Rectangle(table.Left, Ui.Px(15), Ui.Px(26), Ui.Px(26)));
         Ui.Canvas(g);
         int l = Ui.Dip(table.Left), w = Ui.Dip(ClientSize.Width), h = Ui.Dip(ClientSize.Height);
         bool isTraffic = activePage == 2;
-        Theme.Glyph(g, "route", l, 15, Theme.Clay);
-        using (var p = new Pen(Theme.Line, 1f / Ui.Scale)) {
+
+        using (var p = isTraffic ? new Pen(Theme.SectionRule) : new Pen(Theme.Line, 1f / Ui.Scale)) {
             g.DrawLine(p, l, TabBottom, w - l, TabBottom);
             if (!isTraffic) {
                 g.DrawLine(p, w / 2, TabBottom + 12, w / 2, RouteY - 12);
@@ -304,6 +308,7 @@ class RouteTray : Form {
         gem.Invalidate();
         ai.Invalidate();
         stamp.ForeColor = Theme.Quiet;
+        status.ForeColor = StatusColor();
         empty.ForeColor = Theme.Quiet;
         table.ApplyTheme();
         history.ApplyTheme();
@@ -526,7 +531,7 @@ class RouteTray : Form {
         long todayBill = ms.today != null ? ms.today.billTotal : 0;
         trayToday.Text = "今日代理: " + Theme.FormatBytes(todayTot) + (todayBill != todayTot ? " (估 " + Theme.FormatBytes(todayBill) + ")" : "");
         traySpeed.Text = "当前网速: ↓ " + Theme.FormatSpeed(ms.downSpeed) + "  ↑ " + Theme.FormatSpeed(ms.upSpeed);
-        if (ms.activeBudget != null && ms.activeBudget.totalBytes > 0) {
+        if (ms.activeBudget != null && ms.activeBudget.usageKnown && !ms.activeBudget.expired && ms.activeBudget.totalBytes > 0) {
             string rem = (ms.activeBudget.remainingBytes / 1073741824.0).ToString("0.0") + " GiB";
             traySub.Text = "订阅: " + Truncate(ms.activeBudget.name, 12) + " · 剩 " + rem;
         } else if (!string.IsNullOrEmpty(ms.sub)) {
@@ -611,6 +616,13 @@ class RouteTray : Form {
         UpdateEmpty();
     }
 
+    Color StatusColor() {
+        if (paused || current.busy) return Theme.Clay;
+        string message = current.message;
+        if (message == null) return Theme.Quiet;
+        return message.StartsWith("正在监测") || message.StartsWith("已更新") ? Theme.Green : Theme.Red;
+    }
+
     void RefreshStatus(MonitorUpdate u) {
         if (exitRequested) return;
         current = u; paused = u.paused;
@@ -624,7 +636,7 @@ class RouteTray : Form {
         ai.UpdateRoute(u.ai, u.rows == null ? (int?)null : u.rows.Count(x => x.ai), Outlet(u.ai) != null);
         string message = u.message ?? "正在启动…";
         status.Text = message + (u.total > 0 ? "    " + u.done + " / " + u.total : "");
-        status.ForeColor = paused || u.busy ? Theme.Clay : message.StartsWith("正在监测") || message.StartsWith("已更新") ? Theme.Green : Theme.Red;
+        status.ForeColor = StatusColor();
         if (u.rows == null && !u.busy) status.Text = stopped ? "监测已停止" : "等待监测条件就绪";
         if (paused && !message.StartsWith("已暂停")) status.Text = "已暂停监测";
         hint.SetToolTip(status, status.Text);

@@ -100,8 +100,117 @@ class Preview : RouteTray {
             }finally{field.SetValue(this,null);}
         }
     }
+    static double Luminance(Color c){
+        Func<double,double> linear=v=>v<=0.04045?v/12.92:Math.Pow((v+0.055)/1.055,2.4);
+        return 0.2126*linear(c.R/255.0)+0.7152*linear(c.G/255.0)+0.0722*linear(c.B/255.0);
+    }
+    static double Contrast(Color a,Color b){
+        double ratio=(Luminance(a)+0.05)/(Luminance(b)+0.05);
+        return Math.Max(ratio,1/ratio);
+    }
+    static void CheckChart(){
+        Require(Contrast(Theme.UploadBar,Theme.DownloadBar)>=3,"stack contrast");
+        foreach(Color fill in new[]{Theme.UploadBar,Theme.DownloadBar})
+            Require(Contrast(fill,Theme.Paper)>=3,"bar contrast");
+        foreach(Color ink in new[]{Theme.UploadText,Theme.DownloadText})
+            Require(Contrast(ink,Theme.Paper)>=4.5,"metric contrast");
+        using(var chart=new TrafficChart()){
+            var bins=Enumerable.Range(0,24).Select(i=>new MeterTrendBin{label=i.ToString("00")+":00",ts=i*3600}).ToArray();
+            foreach(int i in new[]{0,9,10,11,23}){bins[i].d=132;bins[i].u=528;}
+            bins[15].u=1;bins[16].d=1;bins[17].u=bins[17].d=1;
+            chart.SetBins(bins);
+            foreach(int width in new[]{581,247,414}){
+                chart.Size=Ui.Size(width,116);
+                using(var bmp=new Bitmap(chart.Width,chart.Height)){
+                    chart.DrawToBitmap(bmp,chart.ClientRectangle);
+                    if(width==581)bmp.Save(Path.Combine(output,Theme.Dark?"traffic-stack-dark.png":"traffic-stack.png"));
+                    var plot=(Rectangle)typeof(TrafficChart).GetProperty("Plot",Flags).GetValue(chart,null);
+                    int y0=Ui.Px(12),y1=Ui.Px(86);
+                    int runs=0,peakX=0,smallUp=0,smallDown=0,smallStack=0;
+                    bool prev=false;
+                    for(int x=0;x<bmp.Width;x++){
+                        bool blue=bmp.GetPixel(x,y0).ToArgb()==Theme.UploadBar.ToArgb();
+                        bool green=bmp.GetPixel(x,y1).ToArgb()==Theme.DownloadBar.ToArgb();
+                        Require(blue==green,"upload/download edges differ at x="+x+" width="+width);
+                        if(blue && !prev)runs++;
+                        if(blue && runs==3)peakX=x;
+                        int bottom=bmp.GetPixel(x,plot.Bottom-1).ToArgb();
+                        if(bottom==Theme.UploadBar.ToArgb())smallUp++;
+                        if(!green && bottom==Theme.DownloadBar.ToArgb()){
+                            int top=bmp.GetPixel(x,plot.Bottom-2*Ui.Px(2)).ToArgb();
+                            if(top==Theme.UploadBar.ToArgb())smallStack++;
+                            else smallDown++;
+                        }
+                        prev=blue;
+                    }
+                    Require(smallUp>0 && smallUp==smallDown && smallStack==smallDown,"small upload/download bars missing or uneven");
+                    Require(runs==5,"missing stacked column");
+                    int seam=0;
+                    for(int y=y0;y<=y1;y++){
+                        int color=bmp.GetPixel(peakX,y).ToArgb();
+                        if(color==Theme.Paper.ToArgb())seam++;
+                        else Require(color==(seam==0?Theme.UploadBar:Theme.DownloadBar).ToArgb(),"unexpected stack boundary");
+                    }
+                    Require(seam==Ui.Px(1),"wrong separator thickness");
+                    var move=typeof(TrafficChart).GetMethod("OnMouseMove",Flags);
+                    move.Invoke(chart,new object[]{new MouseEventArgs(MouseButtons.None,0,peakX,y0,0)});
+                    Require((int)typeof(TrafficChart).GetField("hoverIndex",Flags).GetValue(chart)==10,"wrong hour on hover");
+                    if(width==581)RenderShot(chart,Theme.Dark?"traffic-stack-dark-hover":"traffic-stack-hover");
+                    typeof(TrafficChart).GetMethod("OnMouseLeave",Flags).Invoke(chart,new object[]{EventArgs.Empty});
+                }
+            }
+        }
+    }
+    static void CheckChartZoom(){
+        using(var chart=new TrafficChart()){
+            chart.Size=Ui.Size(581,116);
+            var data=Enumerable.Range(0,24).Select(i=>new MeterTrendBin{ts=i*3600,label=i.ToString("00")+":00",d=78,u=24}).ToArray();
+            var samples=Enumerable.Range(0,288).Select(i=>new MeterTrendBin{ts=i*300,d=i%12+1,u=2}).ToArray();
+            chart.SetBins(data,3600,samples);
+            var type=typeof(TrafficChart);
+            Func<string,double> read=key=>(double)type.GetField(key,Flags).GetValue(chart);
+            var plot=(Rectangle)type.GetProperty("Plot",Flags).GetValue(chart,null);
+            int x=plot.Left+plot.Width*3/8, y=plot.Top+10;
+            Func<double> anchor=()=>read("viewStart")+read("span")*(x-plot.Left)/plot.Width;
+            Action<int> wheel=delta=>{
+                var e=new HandledMouseEventArgs(MouseButtons.None,0,x,y,delta);
+                type.GetMethod("OnMouseWheel",Flags).Invoke(chart,new object[]{e});
+                Require(e.Handled,"chart did not consume wheel");
+            };
+            double at=anchor();
+            wheel(120);
+            Require(read("span")<86400 && Math.Abs(anchor()-at)<0.001,"zoom anchor moved");
+            wheel(-120);
+            Require(read("span")==86400 && read("viewStart")==0,"wheel out did not reset");
+            for(int i=0;i<7;i++)wheel(120);
+            Require(Math.Abs(anchor()-at)<0.001,"zoom accumulated drift");
+            var active=(MeterTrendBin[])type.GetField("bins",Flags).GetValue(chart);
+            Require(active.Length>1 && active[1].ts-active[0].ts==300,"no five-minute detail");
+            foreach(var bin in active)Require(bin.d==bin.ts/300%12+1 && bin.u==2,"wrong detail totals");
+            double left=read("viewStart"), span=read("span");
+            chart.SetBins(data,3600,samples);
+            Require(read("viewStart")==left && read("span")==span,"refresh reset chart");
+            RenderShot(chart,"traffic-zoom");
+            wheel(6000);
+            Require(read("span")==900,"excessive zoom");
+            left=read("viewStart");x=plot.Left;wheel(-120);
+            Require(read("viewStart")==left,"left edge drift");
+            type.GetMethod("OnMouseDown",Flags).Invoke(chart,new object[]{new MouseEventArgs(MouseButtons.Left,1,x,y,0)});
+            type.GetMethod("OnMouseMove",Flags).Invoke(chart,new object[]{new MouseEventArgs(MouseButtons.Left,0,x+plot.Width*100,y,0)});
+            chart.Capture=false;
+            Require(read("viewStart")==0,"pan beyond left edge");
+            type.GetMethod("OnMouseDown",Flags).Invoke(chart,new object[]{new MouseEventArgs(MouseButtons.Left,2,x,y,0)});
+            Require(read("span")==86400 && read("viewStart")==0,"double click reset");
+            x=plot.Right;wheel(360);
+            Require(Math.Abs(read("viewStart")+read("span")-86400)<0.001,"right edge drift");
+            chart.SetBins(new MeterTrendBin[0]);
+            Require(read("span")==0,"empty chart retained zoom");
+        }
+    }
     void Run(){
         CheckMeterEncoding();
+        CheckChart();
+        CheckChartZoom();
         Bitmap flag;
         Require(FlagIcon.Prepare("🇯🇵日本",out flag)=="日本" && flag!=null,"missing JP flag");
         Require(FlagIcon.Prepare("🇸🇬 新加坡",out flag)=="新加坡" && flag!=null,"missing SG flag");
@@ -157,8 +266,8 @@ class Preview : RouteTray {
             summary=new { proxyD=1450000000L, proxyU=160612736L, proxyTotal=1610612736L, billTotal=1920000000L, directTotal=524288000L, unassignedTotal=12582912L },
             trend=Enumerable.Range(0,12).Select(i=>new { label=(8+i).ToString("00")+":00", ts=1798000000+i*3600, d=(i%4+1)*120000000L, u=(i%3+1)*18000000L }).ToArray(),
             budgets=new [] {
-                new { name="主订阅 120G", active=true, usedBytes=102L*1073741824L, totalBytes=120L*1073741824L, remainingBytes=18L*1073741824L, percent=85.0, dailyAvgBytes=5153960755L, dailyAllowanceBytes=1610612736L, exhaustDate="2026-12-27", expireDate="2027-01-01" },
-                new { name="备用订阅", active=false, usedBytes=12L*1073741824L, totalBytes=50L*1073741824L, remainingBytes=38L*1073741824L, percent=24.0, dailyAvgBytes=536870912L, dailyAllowanceBytes=2147483648L, exhaustDate="", expireDate="2027-02-15" }
+                new { name="主订阅 120G", billingMode="monthly", usageKnown=true, remainingDays=12, deadlineDate="2027-01-01", resetDay=1, active=true, usedBytes=102L*1073741824L, totalBytes=120L*1073741824L, remainingBytes=18L*1073741824L, percent=85.0, dailyAvgBytes=5153960755L, dailyAllowanceBytes=1610612736L, exhaustDate="2026-12-27", expireDate="2027-01-01" },
+                new { name="备用订阅", billingMode="usage", usageKnown=true, remainingDays=0, deadlineDate="", resetDay=0, active=false, usedBytes=12L*1073741824L, totalBytes=50L*1073741824L, remainingBytes=38L*1073741824L, percent=24.0, dailyAvgBytes=536870912L, dailyAllowanceBytes=2147483648L, exhaustDate="", expireDate="2027-02-15" }
             },
             rankings=new [] {
                 new { name="Antigravity", raw="Antigravity", d=820000000L, u=95000000L, total=915000000L, bill=1098000000L, mult=1.2, share=0.568 },
@@ -213,7 +322,9 @@ class Preview : RouteTray {
         panel.ApplyReport(sample);
         Theme.SetDark(true);App.GetMethod("ApplyTheme",Flags).Invoke(this,null);
         Application.DoEvents();
+        Require(Contrast(Read<Control>("status").ForeColor,Theme.Paper)>=4.5,"dark status contrast");
         RenderShot(this,"traffic-dark");
+        CheckChart();
         Theme.SetDark(false);App.GetMethod("ApplyTheme",Flags).Invoke(this,null);
         var menu=Read<ContextMenuStrip>("tray");
         menu.Show(new Point(-30000,-30000));menu.Items[0].Select();RenderShot(menu,"tray");menu.Close();
@@ -235,7 +346,27 @@ class Preview : RouteTray {
             using(var d=Sheet.Settings(output,@"Software\Example\Missing")){Open(d);RenderShot(d,"settings");}
             using(var d=Sheet.Note("导入全局覆写","在 Clash Party 中导入本地文件 MihomoAIRoute.js。\r\n启用全局覆写并重新应用配置，监测将自动开始。","打开目录",true)){Open(d);RenderShot(d,"note");}
             using(var d=Sheet.Details("🇯🇵日本 · 东京 01","JP","入选","1","85 ms","2080 ms","1860 / 1982 / 2150 ms","三轮通过")){Open(d);RenderShot(d,"details");}
-            using(var d=new TrafficSettingsSheet(new MeterSettings(), new[]{"主订阅 120G","备用订阅"})){Open(d);RenderShot(d,"traffic-settings");}
+            var settings=new MeterSettings();
+            settings.subscriptions["主订阅 120G"]=new MeterSubSetting{billingMode="monthly"};
+            settings.subscriptions["备用订阅"]=new MeterSubSetting{billingMode="usage"};
+            using(var d=new TrafficSettingsSheet(settings, new[]{"主订阅 120G","备用订阅"})){
+                Open(d);RenderShot(d,"traffic-settings");
+                var type=typeof(TrafficSettingsSheet);
+                var sub=(PaperSelect)type.GetField("subSelect",Flags).GetValue(d);
+                var mode=(PaperSelect)type.GetField("modeSelect",Flags).GetValue(d);
+                var reset=(TextBox)type.GetField("subResetBox",Flags).GetValue(d);
+                Require(mode.SelectedValue=="按月重置" && reset.Visible,"monthly mode not loaded");
+                reset.Text="32";
+                d.AcceptButton.PerformClick();
+                Require(d.Visible && d.DialogResult==DialogResult.None,"invalid reset accepted");
+                reset.Text="31";
+                sub.SelectedValue="备用订阅";sub.SelectionChanged(sub.SelectedValue);
+                Require(mode.SelectedValue=="按量计费" && !reset.Visible,"usage mode not loaded");
+                RenderShot(d,"traffic-settings-usage");
+                d.AcceptButton.PerformClick();
+                Require(d.Result.subscriptions["主订阅 120G"].resetDay==31 && !settings.subscriptions["主订阅 120G"].resetDay.HasValue,"monthly draft");
+                Require(d.Result.subscriptions["备用订阅"].billingMode=="usage" && !d.Result.subscriptions["备用订阅"].resetDay.HasValue,"usage draft");
+            }
         }catch(Exception ex){Console.Error.WriteLine(ex);Environment.ExitCode=1;}
     }
 }

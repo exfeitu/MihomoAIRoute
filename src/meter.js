@@ -168,6 +168,7 @@ class ProfileReader {
       this.currentId = active ? String(active.id || "") : "";
       this.name = active ? cleanLabel(active.name) : "未识别订阅";
       this.quotas = [];
+      this.nodeAliases.clear();
       for (const it of items) {
         if (!it || !it.name) continue;
         const e = it.extra || {};
@@ -175,17 +176,18 @@ class ProfileReader {
         const used = (Number(e.upload) || 0) + (Number(e.download) || 0);
         const expire = Number(e.expire) || 0;
         const updated = Number(it.updated) || 0;
-        if (total > 0 || used > 0) {
+        const resetInDays = this.readProfileHints(it.id, it === active);
+        if (total > 0 || used > 0 || resetInDays != null) {
           this.quotas.push({
             name: cleanLabel(it.name),
             used,
             total,
             expire,
             updated,
+            resetInDays,
           });
         }
       }
-      this.loadNodeAliases(this.currentId);
       this.mtimeMs = stat.mtimeMs;
       this.ok = true;
       return true;
@@ -199,8 +201,7 @@ class ProfileReader {
     }
   }
 
-  loadNodeAliases(profileId) {
-    this.nodeAliases.clear();
+  readProfileHints(profileId, active) {
     if (!profileId || !/^[\w-]+$/.test(profileId)) return;
     try {
       const pFile = path.join(this.partyDir, "profiles", profileId + ".yaml");
@@ -209,6 +210,12 @@ class ProfileReader {
         logLevel: "silent",
       });
       const proxies = Array.isArray(cfg?.proxies) ? cfg.proxies : [];
+      let days;
+      for (const p of proxies) {
+        const match = String(p?.name || "").match(/距离下次重置剩余\s*[:：]?\s*(\d{1,3})\s*天/);
+        if (match) { days = Number(match[1]); break; }
+      }
+      if (!active) return days;
       const firstByEndpoint = new Map();
       for (const p of proxies) {
         if (!p || !p.name || !p.server || !p.port || !p.type) continue;
@@ -219,6 +226,7 @@ class ProfileReader {
           this.nodeAliases.set(String(p.name), firstByEndpoint.get(key));
         }
       }
+      return days;
     } catch {}
   }
 }
@@ -638,7 +646,7 @@ class TrafficMeter {
       this.db,
       nowSec * 1000,
     );
-    const activeBudget = budgets.find((b) => b.active) || budgets[0] || null;
+    const activeBudget = budgets.find((b) => b.active) || null;
 
     this.emit({
       type: "meter_status",
@@ -698,7 +706,7 @@ class TrafficMeter {
   }
 
   updateSettings(newSettings) {
-    this.settings = saveSettings(this.settingsPath, newSettings);
+    this.settings = saveSettings(this.settingsPath, { ...this.settings, ...newSettings });
     try {
       pruneDb(this.db, this.settings.retentionDays);
     } catch {}

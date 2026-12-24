@@ -10,8 +10,9 @@ internal sealed class MeterSummary {
 }
 
 internal sealed class MeterBudget {
-    public string name, expireDate, exhaustDate;
-    public bool active;
+    public string name, billingMode, expireDate, exhaustDate, deadlineDate;
+    public bool active, expired, stale, usageKnown, localOnly, deadlineIsExpiry;
+    public int sampleDays;
     public long usedBytes, totalBytes, providerTotalBytes, remainingBytes;
     public long localCycleBytes, localCycleBillBytes, dailyAvgBytes, dailyAllowanceBytes;
     public double percent;
@@ -46,7 +47,7 @@ internal sealed class MeterReport {
     public string activeSub, status;
     public bool paused;
     public MeterSummary summary;
-    public MeterTrendBin[] trend;
+    public MeterTrendBin[] trend, trendDetail;
     public MeterRankItem[] rankings;
     public MeterBudget[] budgets;
     public string[] subscriptions;
@@ -59,113 +60,248 @@ internal sealed class MeterAlert {
 
 internal sealed class TrafficChart : Control {
     MeterTrendBin[] bins = new MeterTrendBin[0];
-    int hoverIndex = -1;
-    readonly ToolTip tip = new ToolTip();
-    int lastTipIndex = -1;
+    MeterTrendBin[] overview = new MeterTrendBin[0], detail;
+    int overviewStep, step, hoverIndex = -1;
+    long start, end;
+    double viewStart, span, dragStart;
+    int dragX;
+    bool dragging;
+    readonly ToolTip tip = new ToolTip { UseFading = false, UseAnimation = false };
+    internal Action<string> TitleChanged;
+    bool Zoomed { get { return span < end - start; } }
 
     internal TrafficChart() {
         DoubleBuffered = true;
         ResizeRedraw = true;
+        SetStyle(ControlStyles.StandardDoubleClick, true);
+        AccessibleName = "流量趋势，滚轮缩放，拖动平移，双击复位";
     }
 
-    internal void SetBins(MeterTrendBin[] data) {
-        bins = data ?? new MeterTrendBin[0];
-        hoverIndex = -1;
-        lastTipIndex = -1;
+    internal void SetBins(MeterTrendBin[] data, int interval = 3600, MeterTrendBin[] samples = null) {
+        bool hovering = hoverIndex >= 0 && Visible && IsHandleCreated;
+        long first = data == null || data.Length == 0 ? 0 : data[0].ts;
+        bool keep = Zoomed && interval == overviewStep && first < end && first >= start && first - start < span;
+        overview = data ?? new MeterTrendBin[0];
+        overviewStep = Math.Max(1, interval);
+        detail = samples;
+        start = first;
+        end = overview.Length == 0 ? start : overview[overview.Length - 1].ts + overviewStep;
+        if (overviewStep == 86400 && overview.Length > 0) {
+            var last = DateTimeOffset.FromUnixTimeSeconds(overview[overview.Length - 1].ts).LocalDateTime;
+            end = new DateTimeOffset(last.Date.AddDays(1)).ToUnixTimeSeconds();
+        }
+        if (keep) SetView(viewStart, span);
+        else ResetView();
+        if (hovering) UpdateHover(PointToClient(Cursor.Position));
+    }
+
+    internal void ResetView() {
+        SetView(start, end - start);
+    }
+
+    void SetView(double left, double length) {
+        span = Math.Min(end - start, length);
+        viewStart = Math.Max(start, Math.Min(end - span, left));
+        step = overviewStep;
+        if (Zoomed && detail != null) {
+            foreach (int candidate in new[]{300, 900, 1800, 3600, 21600}) {
+                if (candidate >= overviewStep) break;
+                if (span <= candidate * 32) { step = candidate; break; }
+            }
+        }
+        if (step == overviewStep) bins = overview;
+        else {
+            long first = start + (long)Math.Floor((viewStart - start) / step) * step;
+            int count = (int)Math.Ceiling((viewStart + span - first) / step);
+            bins = new MeterTrendBin[count];
+            for (int i = 0; i < count; i++) {
+                long ts = first + i * step;
+                bins[i] = new MeterTrendBin { ts = ts, label = LocalTime(ts, "HH:mm") };
+            }
+            foreach (var row in detail) {
+                if (row.ts < first || row.ts >= first + count * step) continue;
+                var bin = bins[(row.ts - first) / step];
+                bin.d += row.d;
+                bin.u += row.u;
+            }
+        }
+        if (TitleChanged != null) {
+            string unit = step == 86400 ? "每日" : step == 3600 ? "每小时" :
+                step > 3600 ? "每 " + step / 3600 + " 小时" : "每 " + step / 60 + " 分钟";
+            string title = Zoomed && step < 86400 ? LocalTime((long)viewStart, "MM-dd") : "代理流量趋势";
+            TitleChanged(title + " · " + unit);
+        }
+        Cursor = Zoomed ? Cursors.Hand : Cursors.Default;
+        ClearHover();
         Invalidate();
     }
 
-    protected override void OnMouseMove(MouseEventArgs e) {
-        base.OnMouseMove(e);
-        if (bins.Length == 0 || Width <= Ui.Px(8)) return;
-        int idx = (int)((double)(e.X - Ui.Px(4)) / (Width - Ui.Px(8)) * bins.Length);
-        if (idx < 0 || idx >= bins.Length) idx = -1;
-        if (idx != hoverIndex) {
-            hoverIndex = idx;
-            Invalidate();
-        }
-        if (idx >= 0 && idx != lastTipIndex) {
-            lastTipIndex = idx;
-            var b = bins[idx];
-            tip.Show(b.label + "   ↓ " + Theme.FormatBytes(b.d) + "   ↑ " + Theme.FormatBytes(b.u), this, e.X + 12, Math.Max(4, e.Y - 24), 4000);
-        } else if (idx < 0 && lastTipIndex >= 0) {
-            lastTipIndex = -1;
-            tip.Hide(this);
+    static string LocalTime(long ts, string format) {
+        return DateTimeOffset.FromUnixTimeSeconds(ts).LocalDateTime.ToString(format);
+    }
+
+    Rectangle Plot {
+        get {
+            int pad = Ui.Px(4);
+            if (overview.Length > 1)
+                pad = Math.Max(pad, (Ui.Px(40) * overview.Length - Width) / (2 * (overview.Length - 1)));
+            return new Rectangle(pad, Ui.Px(6), Width - 2 * pad, Height - Ui.Px(28));
         }
     }
 
-    protected override void OnMouseLeave(EventArgs e) {
-        base.OnMouseLeave(e);
+    int Edge(Rectangle plot, int i) {
+        long time = i < bins.Length ? bins[i].ts : step == overviewStep ? end : bins[i-1].ts + step;
+        return plot.Left + (int)Math.Ceiling((time - viewStart) * plot.Width / span);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e) {
+        var plot = Plot;
+        if (span <= 0 || plot.Width <= 0 || !ClientRectangle.Contains(e.Location) || (ModifierKeys & Keys.Control) != 0) {
+            base.OnMouseWheel(e);
+            return;
+        }
+        var handled = e as HandledMouseEventArgs;
+        if (handled != null) handled.Handled = true;
+        if ((ModifierKeys & Keys.Shift) != 0 && Zoomed) {
+            SetView(viewStart - span * e.Delta / 600.0, span);
+            UpdateHover(e.Location);
+            return;
+        }
+        double anchor = Math.Max(0, Math.Min(1, (e.X - plot.Left) / (double)plot.Width));
+        double minimum = 3 * (detail == null ? overviewStep : 300);
+        double next = Math.Min(end - start, Math.Max(minimum, span * Math.Pow(1.5, -e.Delta / 120.0)));
+        if (next >= end - start - 0.001) next = end - start;
+        if (next == span) return;
+        dragging = Capture = false;
+        SetView(viewStart + anchor * (span - next), next);
+        UpdateHover(e.Location);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e) {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left || !Zoomed) return;
+        ClearHover();
+        if (e.Clicks == 2) { Capture = false; ResetView(); return; }
+        dragX = e.X;
+        dragStart = viewStart;
+        dragging = Capture = true;
+    }
+
+    void ClearHover() {
+        if (hoverIndex < 0) return;
         hoverIndex = -1;
-        lastTipIndex = -1;
         tip.Hide(this);
         Invalidate();
     }
 
+    void UpdateHover(Point point) {
+        var plot = Plot;
+        if (bins.Length == 0 || !plot.Contains(point)) { ClearHover(); return; }
+        int index = 0;
+        while (index + 1 < bins.Length && point.X >= Edge(plot, index + 1)) index++;
+        if (index == hoverIndex) return;
+        ClearHover();
+        hoverIndex = index;
+        Invalidate();
+        var b = bins[index];
+        int center = (Edge(plot, index) + Edge(plot, index + 1)) / 2;
+        string label = Zoomed && step < 86400 ? LocalTime(b.ts, "MM-dd HH:mm") : b.label;
+        tip.Show(label + "   ↓ " + Theme.FormatBytes(b.d) + "   ↑ " + Theme.FormatBytes(b.u),
+            this, center + Ui.Px(8), Math.Max(0, point.Y - Ui.Px(24)), 4000);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) {
+        base.OnMouseMove(e);
+        if (dragging && Capture && Plot.Width > 0) {
+            SetView(dragStart - (e.X - dragX) * span / Plot.Width, span);
+            return;
+        }
+        UpdateHover(e.Location);
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e) {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture) dragging = false;
+    }
+
+    protected override void OnMouseLeave(EventArgs e) {
+        base.OnMouseLeave(e);
+        ClearHover();
+    }
+
+    protected override void OnSizeChanged(EventArgs e) {
+        base.OnSizeChanged(e);
+        ClearHover();
+    }
+
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics;
-        Ui.Canvas(g);
         g.Clear(Theme.Paper);
-        int width = Ui.Dip(Width), height = Ui.Dip(Height);
-        int chartH = Math.Max(20, height - 20);
-        int w = width - 8;
-        if (w <= 4) return;
-
-        using (var gridPen = new Pen(Theme.Line) { DashStyle = DashStyle.Dot }) {
-            for (int i = 0; i <= 2; i++) {
-                int y = 6 + (chartH - 8) * i / 2;
-                g.DrawLine(gridPen, 4, y, width - 4, y);
-            }
+        var plot = Plot;
+        if (plot.Width <= 0 || plot.Height < 2) return;
+        using (var axis = new Pen(Theme.SectionRule, Ui.Px(1)))
+            g.DrawLine(axis, plot.Left, plot.Bottom, plot.Right, plot.Bottom);
+        using (var pen = new Pen(Theme.RowRule)) {
+            pen.DashPattern = new float[] { Ui.Px(3), Ui.Px(3) };
+            g.DrawLine(pen, plot.Left, plot.Top, plot.Right, plot.Top);
+            int mid = plot.Top + plot.Height / 2;
+            g.DrawLine(pen, plot.Left, mid, plot.Right, mid);
         }
-        using (var basePen = new Pen(Theme.Line)) {
-            g.DrawLine(basePen, 4, chartH - 1, width - 4, chartH - 1);
-        }
-
         if (bins.Length == 0) {
-            Ui.Caption(g, "暂无趋势数据", Theme.Small, new Rectangle(0, 0, width, chartH), Theme.Quiet, StringAlignment.Center);
+            Ui.Text(g, "暂无趋势数据", Theme.Small, plot, Theme.Quiet, StringAlignment.Center);
             return;
         }
 
+        int first = 0, last = bins.Length - 1;
+        while (first < last && Edge(plot, first + 1) <= plot.Left) first++;
+        while (last > first && Edge(plot, last) >= plot.Right) last--;
         long max = 1;
-        for (int i = 0; i < bins.Length; i++) {
-            long tot = bins[i].d + bins[i].u;
-            if (tot > max) max = tot;
-        }
-
-        float slotW = (float)w / bins.Length;
-        float barW = Math.Max(4f, Math.Min(24f, slotW * 0.62f));
-        using (var downBrush = new SolidBrush(Theme.Green))
-        using (var upBrush = new SolidBrush(Theme.Blue))
-        using (var hoverBrush = new SolidBrush(Theme.Sand)) {
-            for (int i = 0; i < bins.Length; i++) {
-                float sx = 4 + i * slotW;
-                if (i == hoverIndex) {
-                    Theme.Box(g, new Rectangle((int)sx, 2, Math.Max(4, (int)slotW), chartH - 3), 4, Theme.Sand, Theme.Sand);
-                }
+        for (int i = first; i <= last; i++) max = Math.Max(max, bins[i].d + bins[i].u);
+        int barWidth = Math.Max(1, Math.Min(Ui.Px(Zoomed ? 48 : 24), (int)Math.Round(0.62 * plot.Width * step / span)));
+        int min = Math.Min(Ui.Px(2), plot.Height / 2);
+        int labelLeft = -1, labelRight = -1;
+        using (var down = new SolidBrush(Theme.DownloadBar))
+        using (var up = new SolidBrush(Theme.UploadBar))
+        using (var divider = new SolidBrush(Theme.Paper))
+        using (var hover = new SolidBrush(Theme.Sand)) {
+            var saved = g.Save();
+            g.SetClip(plot, CombineMode.Intersect);
+            for (int i = first; i <= last; i++) {
+                int left = Edge(plot, i), right = Edge(plot, i + 1);
+                if (i == hoverIndex) g.FillRectangle(hover, left, plot.Top, right - left, plot.Height);
                 var b = bins[i];
-                float bx = sx + (slotW - barW) / 2f;
-                int avail = chartH - 10;
-                float dH = (float)b.d / max * avail;
-                float uH = (float)b.u / max * avail;
-                if (b.d > 0 && dH < 2f) dH = 2f;
-                if (b.u > 0 && uH < 2f) uH = 2f;
-                float baseY = chartH - 2;
-                if (dH > 0) g.FillRectangle(downBrush, bx, baseY - dH, barW, dH);
-                if (uH > 0) {
-                    var topRect = new Rectangle((int)bx, (int)(baseY - dH - uH), Math.Max(3, (int)barW), Math.Max(2, (int)uH));
-                    Theme.Box(g, topRect, 2, Theme.Blue, Theme.Blue);
+                int x = (left + right - barWidth) / 2;
+                int minDown = b.d > 0 ? min : 0, minUp = b.u > 0 ? min : 0;
+                int total = Math.Max(minDown + minUp, (int)Math.Round((double)(b.d + b.u) / max * plot.Height));
+                int downHeight = Math.Max(minDown, Math.Min(total - minUp, (int)Math.Round((double)b.d / max * plot.Height)));
+                int join = plot.Bottom - downHeight;
+                if (b.d > 0) g.FillRectangle(down, x, join, barWidth, downHeight);
+                int upHeight = total - downHeight;
+                if (b.u > 0) g.FillRectangle(up, x, plot.Bottom - total, barWidth, upHeight);
+                // Overlay the shared edge without shifting the stack or hiding tiny segments.
+                int seam = Math.Min(Ui.Px(1), Math.Min(upHeight, downHeight) - 1);
+                if (seam > 0) g.FillRectangle(divider, x, join - seam / 2, barWidth, seam);
+
+                int center = (left + right) / 2;
+                if (center >= Ui.Px(19) && center <= Width - Ui.Px(19)) {
+                    if (labelLeft < 0) labelLeft = i;
+                    labelRight = i;
                 }
             }
+            g.Restore(saved);
         }
+        if (labelLeft < 0) return;
+        int middle = (labelLeft + labelRight + 1) / 2;
+        DrawLabel(g, plot, labelLeft);
+        if (middle < labelRight && (middle - labelLeft) * (double)step * plot.Width / span >= Ui.Px(45) &&
+            (labelRight - middle) * (double)step * plot.Width / span >= Ui.Px(45)) DrawLabel(g, plot, middle);
+        if (labelRight > labelLeft) DrawLabel(g, plot, labelRight);
+    }
 
-        int mid = bins.Length / 2;
-        Ui.Caption(g, bins[0].label, Theme.Tiny, new Rectangle(4, chartH + 2, 70, 16), Theme.Quiet);
-        if (bins.Length > 2) {
-            Ui.Caption(g, bins[mid].label, Theme.Tiny, new Rectangle(width / 2 - 35, chartH + 2, 70, 16), Theme.Quiet, StringAlignment.Center);
-        }
-        if (bins.Length > 1) {
-            Ui.Caption(g, bins[bins.Length - 1].label, Theme.Tiny, new Rectangle(width - 74, chartH + 2, 70, 16), Theme.Quiet, StringAlignment.Far);
-        }
+    void DrawLabel(Graphics g, Rectangle plot, int i) {
+        int center = (Edge(plot, i) + Edge(plot, i + 1)) / 2;
+        var label = new Rectangle(center - Ui.Px(20), plot.Bottom + Ui.Px(3), Ui.Px(40), Ui.Px(17));
+        Ui.Text(g, bins[i].label, Theme.Tiny, label, Theme.Quiet, StringAlignment.Center);
     }
 
     protected override void Dispose(bool disposing) {
@@ -247,8 +383,8 @@ internal sealed class TrafficPanel : Panel {
         fromPicker.Value = DateTime.Today;
         toPicker.Value = DateTime.Today;
         fromPicker.Visible = toPicker.Visible = false;
-        fromPicker.ValueChanged += (s, e) => { if (selectedRange == "custom") ChangeQuery(); };
-        toPicker.ValueChanged += (s, e) => { if (selectedRange == "custom") ChangeQuery(); };
+        fromPicker.ValueChanged += (s, e) => { if (selectedRange == "custom") { chart.ResetView(); ChangeQuery(); } };
+        toPicker.ValueChanged += (s, e) => { if (selectedRange == "custom") { chart.ResetView(); ChangeQuery(); } };
         Controls.Add(fromPicker);
         Controls.Add(toPicker);
         dateSep = Theme.Label(this, "至", Theme.Small, Theme.Quiet);
@@ -278,6 +414,10 @@ internal sealed class TrafficPanel : Panel {
 
         trendTitle = Theme.Label(this, "代理流量趋势", Theme.Medium, Theme.Ink);
         trendFooter = Theme.Label(this, "直连(不计入): —  ·  未归属: —", Theme.Tiny, Theme.Quiet);
+        chart.TitleChanged = title => trendTitle.Text = title;
+        trendTitle.Click += (s, e) => chart.ResetView();
+        trendTitle.AccessibleDescription = "滚轮缩放趋势图，拖动平移，单击标题复位";
+        trendTitle.Cursor = Cursors.Hand;
         Controls.Add(chart);
 
         budgetTitle = Theme.Label(this, "订阅预算与预测", Theme.Medium, Theme.Ink);
@@ -391,14 +531,14 @@ internal sealed class TrafficPanel : Panel {
             if (e.RowIndex < 0) return;
             e.CellStyle.BackColor = e.RowIndex == hoverRow ? Theme.Sand : Theme.Paper;
             if (e.ColumnIndex == 0) e.CellStyle.ForeColor = Theme.Quiet;
-            else if (e.ColumnIndex == 3) e.CellStyle.ForeColor = Theme.Green;
-            else if (e.ColumnIndex == 4) e.CellStyle.ForeColor = Theme.Blue;
+            else if (e.ColumnIndex == 3) e.CellStyle.ForeColor = Theme.DownloadText;
+            else if (e.ColumnIndex == 4) e.CellStyle.ForeColor = Theme.UploadText;
             else e.CellStyle.ForeColor = Theme.Ink;
         };
         grid.CellPainting += (s, e) => {
             bool share = e.RowIndex >= 0 && e.ColumnIndex == 6 && report != null &&
                 report.rankings != null && e.RowIndex < report.rankings.Length;
-            Theme.PaintCell(e, !share);
+            Theme.PaintCell(e, !share, e.RowIndex < 0 ? Theme.SectionRule : Theme.RowRule);
             if (!share) return;
             var item = report.rankings[e.RowIndex];
             string pctText = (item.share * 100).ToString("0.0") + "%";
@@ -408,7 +548,7 @@ internal sealed class TrafficPanel : Panel {
             var r = new Rectangle(Ui.Dip(cell.X), Ui.Dip(cell.Y), Ui.Dip(cell.Width), Ui.Dip(cell.Height));
             Ui.Caption(e.Graphics, pctText, Theme.NumberSmall, new Rectangle(r.Left + 4, r.Top, 56, r.Height), Theme.Ink, StringAlignment.Far);
             int barX = r.Left + 68, barW = Math.Max(20, r.Width - 78), barY = r.Top + (r.Height - 5) / 2;
-            Theme.Box(e.Graphics, new Rectangle(barX, barY, barW, 5), 2, Theme.Sand, Theme.Sand);
+            Theme.Box(e.Graphics, new Rectangle(barX, barY, barW, 5), 2, Theme.RowRule, Theme.RowRule);
             int fillW = Math.Max(item.share > 0 ? 3 : 0, (int)(barW * Math.Min(1.0, item.share)));
             if (fillW > 0) Theme.Box(e.Graphics, new Rectangle(barX, barY, fillW, 5), 2, Theme.Clay, Theme.Clay);
             e.Graphics.Restore(saved);
@@ -427,6 +567,7 @@ internal sealed class TrafficPanel : Panel {
     }
 
     void SelectRange(string rk) {
+        chart.ResetView();
         selectedRange = rk;
         rangeSelect.SelectedValue = rangeLabels[Array.IndexOf(rangeKeys, rk)];
         bool custom = rk == "custom";
@@ -503,7 +644,10 @@ internal sealed class TrafficPanel : Panel {
     }
 
     internal void RequestQuery() {
-        if (OnQuery != null) OnQuery(BuildQueryParams());
+        if (OnQuery == null) return;
+        var query = BuildQueryParams();
+        query["withTrendDetail"] = true;
+        OnQuery(query);
     }
 
     void ExportCsvClick() {
@@ -545,9 +689,7 @@ internal sealed class TrafficPanel : Panel {
         }
         subSelect.SetItems(subNames, subNames.Contains(selectedSub) ? selectedSub : "");
 
-        string stepName = data.step <= 300 ? "每 5 分钟" : data.step <= 3600 ? "每小时" : "每日";
-        trendTitle.Text = "代理流量趋势 · " + stepName;
-        chart.SetBins(data.trend);
+        chart.SetBins(data.trend, data.step, data.trendDetail);
         var sum = data.summary ?? new MeterSummary();
         long peakVal = 0;
         string peakLbl = "";
@@ -558,7 +700,7 @@ internal sealed class TrafficPanel : Panel {
         }
         trendFooter.Text = "直连(不计入) " + Theme.FormatBytes(sum.directTotal) +
             "   ·   未归属 " + Theme.FormatBytes(sum.unassignedTotal) +
-            (peakVal > 0 ? "   ·   峰值 " + peakLbl + " (" + Theme.FormatBytes(peakVal) + ")" : "");
+            (peakVal > 0 ? "   ·   全段峰值 " + peakLbl + " (" + Theme.FormatBytes(peakVal) + ")" : "");
 
         RenderBudgets(data.budgets);
 
@@ -602,6 +744,46 @@ internal sealed class TrafficPanel : Panel {
         Invalidate();
     }
 
+    internal static string[] BudgetDetails(MeterBudget b) {
+        bool monthly = b.billingMode == "monthly";
+        var parts = new List<string> { monthly ? "月付" : b.billingMode == "usage" ? "按量" : "待设置" };
+        if (b.expired) parts.Add("已到期");
+        else if (b.stale) parts.Add("待更新订阅");
+        else if (!b.usageKnown) parts.Add("已用量未知");
+        else if (b.totalBytes <= 0) parts.Add("总额度未知");
+        else {
+            parts.Add(b.remainingBytes > 0 ? "剩 " + Theme.FormatBytes(b.remainingBytes) : "已用尽");
+            if (b.remainingBytes > 0 && b.remainingDays > 0)
+                parts.Add("每天可用 " + Theme.FormatBytes(b.dailyAllowanceBytes));
+            if (!string.IsNullOrEmpty(b.exhaustDate)) parts.Add("预计 " + b.exhaustDate + " 用尽");
+            else if (b.remainingBytes > 0 && b.billingMode == "usage" && b.dailyAvgBytes == 0)
+                parts.Add(b.sampleDays < 2 ? "样本不足" : "近期无用量");
+            else if (b.billingMode == "usage" && b.dailyAvgBytes > 0)
+                parts.Add("本机日均 " + Theme.FormatBytes(b.dailyAvgBytes));
+        }
+        if (!b.expired && !b.stale) {
+            if (monthly && !string.IsNullOrEmpty(b.deadlineDate))
+                parts.Add(b.deadlineDate + (b.deadlineIsExpiry ? " 到期" : b.resetDay > 0 ? " 重置" : " 预计重置"));
+            else {
+                if (monthly) parts.Add("重置日未知");
+                if (!string.IsNullOrEmpty(b.expireDate)) parts.Add(b.expireDate + " 到期");
+            }
+        }
+        return parts.ToArray();
+    }
+
+    static List<string> BudgetLines(MeterBudget item, int width) {
+        var lines = new List<string>();
+        foreach (string part in BudgetDetails(item)) {
+            int last = lines.Count - 1;
+            string combined = last >= 0 ? lines[last] + " · " + part : part;
+            if (last < 0 || TextRenderer.MeasureText(combined, Theme.Tiny).Width > Ui.Px(width))
+                lines.Add(part);
+            else lines[last] = combined;
+        }
+        return lines;
+    }
+
     void RenderBudgets(MeterBudget[] budgets) {
         int scroll = -budgetBox.AutoScrollPosition.Y;
         budgetBox.SuspendLayout();
@@ -619,8 +801,17 @@ internal sealed class TrafficPanel : Panel {
             var item = budgets[i];
             bool last = i == budgets.Length - 1;
             var row = new Panel { BackColor = Theme.Paper, Cursor = Cursors.Hand };
-            int extra = w < 270 ? 20 : 0;
-            int rowHeight = 60 + extra;
+            bool showBar = item.usageKnown && item.totalBytes > 0;
+            string title = item.name + (item.active ? " · 当前" : "");
+            string quotaStr = !item.usageKnown ? "" : !showBar ? "已用 " + Theme.FormatBytes(item.usedBytes)
+                : (item.localOnly ? "估算 " : "") + (item.usedBytes / 1073741824.0).ToString("0.0") + " / " +
+                  (item.totalBytes / 1073741824.0).ToString("0.0") + " GiB (" + item.percent.ToString("0") + "%)";
+            int quotaW = Ui.Dip(TextRenderer.MeasureText(quotaStr, Theme.NumberSmall).Width);
+            int extra = w < 24 + quotaW + Ui.Dip(TextRenderer.MeasureText(title, Theme.Small).Width) ? 20 : 0;
+            var lines = BudgetLines(item, w - 12);
+            int detailY = (showBar ? 37 : 26) + extra;
+            int rowHeight = detailY + lines.Count * 18 + 5;
+            row.AccessibleName = title + " " + quotaStr + " " + string.Join(" ", lines);
             row.Place(0, y, w, rowHeight);
             row.Click += (s, e) => {
                 selectedSub = selectedSub == item.name ? "" : item.name;
@@ -634,29 +825,23 @@ internal sealed class TrafficPanel : Panel {
                 Ui.Canvas(g);
                 bool sel = selectedSub == item.name;
                 if (sel) Theme.Box(g, new Rectangle(0, 2, w, rowHeight - 4), 8, Theme.Warm, Theme.Warm);
-                string title = item.name + (item.active ? " · 当前" : "");
-                string quotaStr = item.totalBytes > 0
-                    ? (item.usedBytes / 1073741824.0).ToString("0.0") + " / " + (item.totalBytes / 1073741824.0).ToString("0.0") + " GiB (" + item.percent.ToString("0") + "%)"
-                    : Theme.FormatBytes(item.usedBytes);
-                Ui.Caption(g, title, Theme.Small, new Rectangle(6, 5, extra > 0 ? w - 12 : w - 186, 18), item.active ? Theme.Clay : Theme.Ink);
-                Ui.Caption(g, quotaStr, Theme.NumberSmall, new Rectangle(extra > 0 ? 6 : w - 182, 5 + extra, extra > 0 ? w - 12 : 176, 18), Theme.Ink, extra > 0 ? StringAlignment.Near : StringAlignment.Far);
+                int qWidth = extra > 0 ? w - 12 : quotaW;
+                Ui.Caption(g, title, Theme.Small, new Rectangle(6, 5, extra > 0 ? w - 12 : w - qWidth - 18, 18), item.active ? Theme.Clay : Theme.Ink);
+                Ui.Caption(g, quotaStr, Theme.NumberSmall, new Rectangle(w - qWidth - 6, 5 + extra, qWidth, 18), Theme.Ink, extra > 0 ? StringAlignment.Near : StringAlignment.Far);
 
-                int barW = w - 12;
-                Theme.Box(g, new Rectangle(6, 27 + extra, barW, 5), 2, Theme.Sand, Theme.Sand);
-                if (item.totalBytes > 0) {
+                if (showBar) {
+                    int barW = w - 12;
+                    Theme.Box(g, new Rectangle(6, 27 + extra, barW, 5), 2, Theme.RowRule, Theme.RowRule);
                     int fw = Math.Max(3, (int)(barW * Math.Min(1.0, item.percent / 100.0)));
                     Color barColor = item.percent >= 95 ? Theme.Red : item.percent >= 80 ? Theme.Amber : Theme.Green;
-                    Theme.Box(g, new Rectangle(6, 27 + extra, fw, 5), 2, barColor, barColor);
+                    if (item.usedBytes > 0) Theme.Box(g, new Rectangle(6, 27 + extra, fw, 5), 2, barColor, barColor);
                 }
 
-                string subLine = "日均 " + Theme.FormatBytes(item.dailyAvgBytes) +
-                    " · 剩日均 " + Theme.FormatBytes(item.dailyAllowanceBytes);
-                if (!string.IsNullOrEmpty(item.exhaustDate)) subLine += " · 耗尽 " + item.exhaustDate;
-                else if (!string.IsNullOrEmpty(item.expireDate)) subLine += " · 到期 " + item.expireDate;
-                Ui.Caption(g, subLine, Theme.Tiny, new Rectangle(6, 37 + extra, w - 12, 18), Theme.Quiet);
+                for (int line = 0; line < lines.Count; line++)
+                    Ui.Caption(g, lines[line], Theme.Tiny, new Rectangle(6, detailY + 18 * line, w - 12, 18), Theme.Quiet);
 
                 if (!last && !sel) {
-                    using (var p = new Pen(Theme.Line)) g.DrawLine(p, 6, rowHeight - 1, w - 6, rowHeight - 1);
+                    using (var p = new Pen(Theme.RowRule)) g.DrawLine(p, 6, rowHeight - 1, w - 6, rowHeight - 1);
                 }
             };
             budgetBox.Controls.Add(row);
@@ -680,15 +865,15 @@ internal sealed class TrafficPanel : Panel {
         filterChips.BackColor = Theme.Paper;
 
         grid.BackgroundColor = Theme.Paper;
-        grid.GridColor = Theme.Line;
+        grid.GridColor = Theme.RowRule;
         grid.DefaultCellStyle.BackColor = Theme.Paper;
         grid.DefaultCellStyle.ForeColor = Theme.Ink;
         grid.DefaultCellStyle.SelectionBackColor = Theme.Warm;
         grid.DefaultCellStyle.SelectionForeColor = Theme.Ink;
-        grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.Paper;
-        grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Quiet;
-        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Paper;
-        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Theme.Quiet;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.Sand;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Ink;
+        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Sand;
+        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Theme.Ink;
         grid.ColumnHeadersDefaultCellStyle.Font = Theme.Small;
 
         if (report != null) RenderBudgets(report.budgets);
@@ -800,26 +985,25 @@ internal sealed class TrafficPanel : Panel {
             long diff = sum.billTotal - t;
             string rateStr = Math.Abs(diff) < 1024 ? "未标倍率按 1× 估算" : (diff > 0 ? "倍率增加 " : "倍率节省 ") + Theme.FormatBytes(Math.Abs(diff));
 
-            // Open, quiet Claude-style metric strip with subtle hairlines (no heavy nested boxes)
             DrawMetric(g, new Rectangle(0, topY, colW - 10, stripH), "代理总流量", Theme.FormatBytes(t), speedStr, Theme.Clay);
-            DrawMetric(g, new Rectangle(colW + 14, topY, colW - 20, stripH), "下载", Theme.FormatBytes(sum.proxyD), dPct, Theme.Green);
-            DrawMetric(g, new Rectangle(colW * 2 + 14, topY, colW - 20, stripH), "上传", Theme.FormatBytes(sum.proxyU), uPct, Theme.Blue);
+            DrawMetric(g, new Rectangle(colW + 14, topY, colW - 20, stripH), "下载", Theme.FormatBytes(sum.proxyD), dPct, Theme.DownloadText);
+            DrawMetric(g, new Rectangle(colW * 2 + 14, topY, colW - 20, stripH), "上传", Theme.FormatBytes(sum.proxyU), uPct, Theme.UploadText);
             DrawMetric(g, new Rectangle(colW * 3 + 14, topY, w - colW * 3 - 14, stripH), "倍率估算", Theme.FormatBytes(sum.billTotal), rateStr, Theme.Ink);
 
         }
         int leftW = chartWidth;
 
-        // Subtle inline legend next to trend title
         int legY = splitY + 3;
-        using (var db = new SolidBrush(Theme.Green))
-        using (var ub = new SolidBrush(Theme.Blue)) {
-            g.FillEllipse(db, leftW - 92, legY + 5, 7, 7);
-            Ui.Caption(g, "下载", Theme.Tiny, new Rectangle(leftW - 83, legY, 34, 18), Theme.Quiet);
-            g.FillEllipse(ub, leftW - 44, legY + 5, 7, 7);
-            Ui.Caption(g, "上传", Theme.Tiny, new Rectangle(leftW - 35, legY, 34, 18), Theme.Quiet);
+        using (var db = new SolidBrush(Theme.DownloadBar))
+        using (var ub = new SolidBrush(Theme.UploadBar)) {
+            g.FillRectangle(db, leftW - 96, legY + 4, 9, 9);
+            Ui.Caption(g, "下载", Theme.Tiny, new Rectangle(leftW - 83, legY, 34, 18), Theme.Ink);
+            g.FillRectangle(ub, leftW - 48, legY + 4, 9, 9);
+            Ui.Caption(g, "上传", Theme.Tiny, new Rectangle(leftW - 35, legY, 34, 18), Theme.Ink);
         }
 
-        using (var pen = new Pen(Theme.Line, 1f / Ui.Scale)) {
+        g.SmoothingMode = SmoothingMode.None;
+        using (var pen = new Pen(Theme.SectionRule)) {
             if (!summaryOnly) {
                 for (int i = 1; i < 4; i++) {
                     g.DrawLine(pen, colW * i, topY + 8, colW * i, topY + stripH - 8);

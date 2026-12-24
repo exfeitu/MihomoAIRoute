@@ -11,6 +11,7 @@ const {
   cleanLabel,
   classifyRoute,
   TrafficCounter,
+  ProfileReader,
 } = require("../src/meter");
 const {
   openDb,
@@ -314,6 +315,19 @@ test("legacy SQLite migration, queryReport, CSV export, and retention pruning", 
   assert.equal(rep.summary.directTotal, 10000000);
   assert.equal(rep.rankings[0].name, "Antigravity");
 
+  assert.equal(rep.trendDetail, undefined);
+  const zoom = queryReport(db, {
+    fromSec: slot - 86400,
+    toSec: slot + 86400,
+    sub: "MySub",
+    withTrendDetail: true,
+  });
+  assert.deepEqual(zoom.trendDetail, [{ ts: slot, d: 3000000, u: 700000 }]);
+  assert.equal(zoom.summary.proxyTotal, rep.summary.proxyTotal);
+  assert.deepEqual(queryReport(db, {
+    fromSec: slot, toSec: slot + 86400, sub: "Missing", withTrendDetail: true,
+  }).trendDetail, []);
+
   // Reverse lookup: filter by node -> dim = app
   const rev = queryReport(db, {
     fromSec: slot - 3600,
@@ -329,6 +343,76 @@ test("legacy SQLite migration, queryReport, CSV export, and retention pruning", 
   assert.ok(csv.includes("Antigravity"));
   assert.ok(csv.includes("Gemini·自动切换"));
   assert.ok(!csv.includes("direct"));
+});
+
+test("countdown is anchored to profile update, expiry is a separate limit", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "budget-profile-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "profiles"));
+  const updated = new Date(2026, 11, 24, 10).getTime();
+  const expire = new Date(2027, 0, 22, 20).getTime() / 1000;
+  const item = { id: "a", name: "Monthly", updated, extra: { upload: 15, total: 315, expire } };
+  fs.writeFileSync(path.join(dir, "profile.yaml"), JSON.stringify({ current: "a", items: [item] }));
+  fs.writeFileSync(path.join(dir, "profiles/a.yaml"), JSON.stringify({
+    proxies: [{ name: "距离下次重置剩余：30 天" }],
+  }));
+  const reader = new ProfileReader(dir);
+  assert.equal(reader.read(), true);
+  const [q] = reader.quotas;
+  const read = (days, data = q) => computeBudgets([data], q.name, sanitizeSettings({}), null, updated + days * 86400000)[0];
+  assert.equal(read(0).billingMode, "monthly");
+  assert.equal(read(0).resetDate, "2027-01-23");
+  assert.equal(read(1).resetDate, read(0).resetDate);
+  assert.equal(read(0).deadlineDate, "2027-01-22");
+  assert.equal(read(0).deadlineIsExpiry, true);
+  assert.equal(read(0).dailyAllowanceBytes, 10);
+  assert.equal(read(1).remainingDays, 29);
+  assert.equal(read(30).expired, true);
+  assert.equal(read(30, { ...q, expire: 0 }).stale, true);
+  const unknown = read(0, { ...q, resetInDays: undefined });
+  assert.equal(unknown.billingMode, "auto");
+  assert.equal(unknown.dailyAllowanceBytes, 0);
+  assert.equal(unknown.exhaustDate, "");
+});
+
+test("usage packages use recent local bills only and have no monthly allowance", (t) => {
+  const db = openDb(":memory:");
+  t.after(() => db.close());
+  const settings = sanitizeSettings({ subscriptions: { A: { billingMode: "usage", resetDay: 22 } } });
+  assert.equal(settings.subscriptions.A.resetDay, null);
+  const now = new Date(2026, 11, 16, 12).getTime();
+  const q = { name: "A", used: 990, total: 1000, resetInDays: 30, updated: now };
+  const read = (data = q) => computeBudgets([data], "A", settings, db, now)[0];
+  const record = (days, d, kind = "proxy") => {
+    const slot = now / 1000 - days * 86400;
+    flushPending(db, [{ day: localDay(slot), slot, sub: "A", grp: "", kind, app: "A", host: "", node: "", mult: 2, d, u: 0 }], 300, slot);
+  };
+  record(8, 500);
+  record(0, 500);
+  record(1, 2);
+  assert.equal(read().exhaustDate, "");
+  record(2, 500, "direct");
+  const b = read();
+  assert.equal(b.billingMode, "usage");
+  assert.equal(b.sampleDays, 2);
+  assert.equal(b.dailyAvgBytes, 2);
+  assert.equal(b.remainingDays, 0);
+  assert.equal(b.dailyAllowanceBytes, 0);
+  assert.equal(b.exhaustDate, "2026-12-21");
+  assert.equal(read({ ...q, expire: now / 1000 + 86400 }).exhaustDate, "");
+  assert.equal(read({ ...q, total: 0 }).exhaustDate, "");
+  assert.equal(read({ ...q, used: 0 }).usedBytes, 0);
+  assert.equal(read({ ...q, used: 1000 }).remainingBytes, 0);
+});
+
+test("manual monthly reset handles short months, stale usage and dates beyond reset", () => {
+  const settings = sanitizeSettings({ subscriptions: { A: { resetDay: 31 } } });
+  const now = new Date(2028, 1, 20, 12).getTime();
+  const read = updated => computeBudgets([{ name: "A", used: 10, total: 100, updated }], "A", settings, null, now)[0];
+  assert.equal(read(now).billingMode, "monthly");
+  assert.equal(read(now).deadlineDate, "2028-02-29");
+  assert.equal(read(now).exhaustDate, "");
+  assert.equal(read(new Date(2028, 0, 15).getTime()).usageKnown, false);
 });
 
 test("budget prediction and threshold / burst / upload alerts", () => {

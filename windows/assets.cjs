@@ -19,7 +19,7 @@ for (const file of fs.readdirSync(source).sort()) {
 }
 
 const cat = fs.readFileSync("windows/tray.svg");
-const sizes = [16, 20, 24, 28, 32, 40, 48, 64];
+const sizes = [16, 20, 24, 26, 28, 32, 39, 40, 48, 52, 64, 78, 96, 128, 256];
 const header = Buffer.alloc(6 + 16 * sizes.length);
 header.writeUInt16LE(1, 2);
 header.writeUInt16LE(sizes.length, 4);
@@ -30,7 +30,7 @@ const frames = sizes.map((size, index) => {
     font: { loadSystemFonts: false },
   }).render().asPng();
   const entry = 6 + 16 * index;
-  header[entry] = header[entry + 1] = size;
+  header[entry] = header[entry + 1] = size === 256 ? 0 : size;
   header.writeUInt16LE(1, entry + 4);
   header.writeUInt16LE(32, entry + 6);
   header.writeUInt32LE(png.length, entry + 8);

@@ -10,11 +10,11 @@ internal static class Theme {
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     internal static bool Dark { get; private set; }
-    internal static Color Paper = Hex("FAF9F5"), Surface = Hex("FFFFFF"), Sand = Hex("EFECE4"),
-        Line = Hex("DFDCD2"), Ink = Hex("141413"), Quiet = Hex("524F48"), Clay = Hex("C2522E"),
-        Warm = Hex("F6E7DD"), Green = Hex("1D6A48"), GreenSoft = Hex("E5F3EC"),
-        Red = Hex("B03326"), RedSoft = Hex("FBEAE7"), Blue = Hex("3453A6"),
-        Amber = Hex("B36B14");
+    internal static Color Paper, Surface, Sand, Line, Ink, Quiet, Clay, Warm,
+        Green, GreenSoft, Red, RedSoft, Blue, Amber;
+    internal static Color DownloadBar, UploadBar, DownloadText, UploadText, SectionRule, RowRule;
+
+    static Theme() { SetDark(false); }
 
     internal static void SetDark(bool dark) {
         Dark = dark;
@@ -33,6 +33,11 @@ internal static class Theme {
             RedSoft = Hex("3A221F");
             Blue = Hex("8FA9FA");
             Amber = Hex("F0AE4A");
+            DownloadBar = DownloadText = Hex("60EFBA");
+            UploadBar = Hex("546BE1");
+            UploadText = Hex("A3BAFF");
+            SectionRule = Hex("706B61");
+            RowRule = Hex("504D48");
         } else {
             Paper = Hex("FAF9F5");
             Surface = Hex("FFFFFF");
@@ -48,6 +53,11 @@ internal static class Theme {
             RedSoft = Hex("FBEAE7");
             Blue = Hex("3453A6");
             Amber = Hex("B36B14");
+            DownloadBar = Hex("009B77");
+            DownloadText = Hex("006A54");
+            UploadBar = UploadText = Hex("23377F");
+            SectionRule = Hex("A7A297");
+            RowRule = Hex("CFCBC1");
         }
     }
 
@@ -122,14 +132,14 @@ internal static class Theme {
         }
     }
 
-    internal static void PaintCell(DataGridViewCellPaintingEventArgs e, bool text = true) {
+    internal static void PaintCell(DataGridViewCellPaintingEventArgs e, bool text = true, Color? ruleColor = null) {
         bool header = e.RowIndex < 0;
         var rect = e.CellBounds;
         var style = e.CellStyle;
         bool selected = !header && (e.State & DataGridViewElementStates.Selected) != 0;
         using (var bg = new SolidBrush(selected ? style.SelectionBackColor : style.BackColor))
             e.Graphics.FillRectangle(bg, rect);
-        using (var rule = new Pen(header ? Line : Color.FromArgb(140, Line)))
+        using (var rule = new Pen(ruleColor ?? (header ? Line : Color.FromArgb(140, Line))))
             e.Graphics.DrawLine(rule, rect.Left, rect.Bottom - 1, rect.Right - 1, rect.Bottom - 1);
         if (text) {
             var align = style.Alignment == DataGridViewContentAlignment.MiddleRight ? StringAlignment.Far :
@@ -163,17 +173,6 @@ internal static class Theme {
             pen.StartCap = pen.EndCap = LineCap.Round;
             pen.LineJoin = LineJoin.Round;
             switch (kind) {
-                case "route":
-                    // Modern obsidian squircle + ivory & terracotta kinetic mark matching app icon
-                    Box(g, new Rectangle(0, 0, 26, 26), 7, Dark ? Hex("2C2925") : Hex("1C1A18"), Dark ? Hex("4A443C") : Hex("1C1A18"));
-                    using (var pIvory = new Pen(Hex("F7F4EE"), 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
-                        g.DrawLines(pIvory, new[] { new PointF(6.5f, 17.2f), new PointF(12.2f, 11.4f), new PointF(12.2f, 18.6f) });
-                    }
-                    using (var pClay = new Pen(Hex("E67D58"), 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
-                        g.DrawLines(pClay, new[] { new PointF(12.5f, 7.2f), new PointF(19.5f, 7.2f), new PointF(19.5f, 14.2f) });
-                        g.DrawLine(pClay, new PointF(13.0f, 13.8f), new PointF(19.0f, 7.8f));
-                    }
-                    break;
                 case "scan":
                     g.DrawArc(pen, 2, 2, 12, 12, -52, 293);
                     g.DrawLines(pen, new[] { new Point(10, 4), new Point(13, 3), new Point(13, 0) });

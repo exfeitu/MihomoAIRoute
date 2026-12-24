@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { getSubUsageInRange, localDay } = require("./meter_db");
+const { getSubUsageInRange, recentSubRates, localDay } = require("./meter_db");
 
 const GiB = 1024 * 1024 * 1024;
 const MiB = 1024 * 1024;
@@ -41,9 +41,13 @@ function sanitizeSettings(raw) {
       if (!name || !cfg || typeof cfg !== "object") continue;
       const budgetGB = cfg.budgetGB != null && cfg.budgetGB !== "" ? Number(cfg.budgetGB) : null;
       const resetDay = cfg.resetDay != null && cfg.resetDay !== "" ? Math.round(Number(cfg.resetDay)) : null;
+      const validReset = resetDay >= 1 && resetDay <= 31 ? resetDay : null;
+      const billingMode = cfg.billingMode === "usage" ? "usage"
+        : cfg.billingMode === "monthly" || validReset ? "monthly" : "auto";
       subs[name] = {
+        billingMode,
         budgetGB: budgetGB && budgetGB > 0 ? Math.min(100000, budgetGB) : null,
-        resetDay: resetDay && resetDay >= 1 && resetDay <= 31 ? resetDay : null,
+        resetDay: billingMode === "monthly" ? validReset : null,
       };
     }
   }
@@ -117,48 +121,68 @@ function computeBudgets(quotas, activeSub, settings, db, nowMs = Date.now()) {
     }
   }
 
+  const recent = db ? recentSubRates(db, nowSec) : { rates: new Map(), days: 0 };
   const out = [];
   for (const q of byName.values()) {
     const custom = (settings.subscriptions || {})[q.name] || {};
     const expireSec = normalizeEpochSec(q.expire);
     const updatedSec = normalizeEpochSec(q.updated);
-    const defaultReset = expireSec > 0 ? new Date(expireSec * 1000).getDate() : 1;
-    const resetDay = custom.resetDay || defaultReset;
-    const cycle = billingCycle(resetDay, nowMs);
+    const hasHint = Number.isInteger(q.resetInDays) && q.resetInDays >= 0 && q.resetInDays <= 31;
+    const billingMode = custom.billingMode === "usage" ? "usage"
+      : custom.billingMode === "monthly" || custom.resetDay || hasHint ? "monthly" : "auto";
+    const monthly = billingMode === "monthly";
+    const resetDay = monthly ? custom.resetDay || null : null;
+    const cycle = resetDay ? billingCycle(resetDay, nowMs) : null;
+    // Countdown belongs to the cached profile timestamp, not to each refresh of the UI.
+    const hintedReset = monthly && hasHint && updatedSec ? updatedSec + q.resetInDays * 86400 : 0;
+    const resetSec = cycle ? cycle.endSec : hintedReset;
+    const expired = expireSec > 0 && expireSec <= nowSec;
+    const stale = (cycle && updatedSec > 0 && updatedSec < cycle.startSec) ||
+      (resetSec > 0 && resetSec <= nowSec);
+    const boundary = resetSec && (!expireSec || resetSec < expireSec) ? resetSec : expireSec;
+    const remainingDays = monthly && resetSec && !stale && !expired
+      ? Math.ceil((boundary - nowSec) / 86400) : 0;
 
     const providerUsed = Number(q.used) || 0;
     const providerTotal = Number(q.total) || 0;
     const budgetBytes = custom.budgetGB ? Math.round(custom.budgetGB * GiB) : providerTotal;
-
-    const cycleLocal = db ? getSubUsageInRange(db, q.name, cycle.startSec, nowSec + 300) : { total: 0, bill: 0 };
-    const weekLocal = db ? getSubUsageInRange(db, q.name, nowSec - 7 * 86400, nowSec + 300) : { total: 0, bill: 0 };
-
-    const usedBytes = providerUsed > 0 ? providerUsed : cycleLocal.bill;
-    const remainingBytes = budgetBytes > 0 ? Math.max(0, budgetBytes - usedBytes) : 0;
-    const percent = budgetBytes > 0 ? (usedBytes / budgetBytes) * 100 : 0;
-
-    // Daily average: prefer providerUsed/elapsedDays when provider tracks usage, otherwise local 7-day average
+    const cycleLocal = db && cycle ? getSubUsageInRange(db, q.name, cycle.startSec, nowSec + 1)
+      : { total: 0, bill: 0 };
+    const localOnly = !providerTotal && !providerUsed;
+    const usageKnown = !stale && (!localOnly || !!cycle);
+    const usedBytes = localOnly ? cycleLocal.bill : providerUsed;
+    const hasBalance = usageKnown && budgetBytes > 0;
+    const remainingBytes = hasBalance ? Math.max(0, budgetBytes - usedBytes) : 0;
+    const percent = hasBalance ? (usedBytes / budgetBytes) * 100 : 0;
+    const dailyAllowanceBytes = remainingDays ? remainingBytes / remainingDays : 0;
     let dailyAvgBytes = 0;
-    if (providerUsed > 0 && cycle.elapsedDays >= 0.5) {
-      dailyAvgBytes = providerUsed / cycle.elapsedDays;
-    } else if (weekLocal.bill > 0) {
-      dailyAvgBytes = weekLocal.bill / Math.min(7, Math.max(1, cycle.elapsedDays));
-    }
-
-    const dailyAllowanceBytes =
-      budgetBytes > 0 ? remainingBytes / Math.max(1, Math.ceil(cycle.remainingDays)) : 0;
-
     let exhaustDate = "";
-    if (budgetBytes > 0 && remainingBytes <= 0) {
-      exhaustDate = "已耗尽";
-    } else if (budgetBytes > 0 && dailyAvgBytes > 0) {
-      const daysLeft = remainingBytes / dailyAvgBytes;
-      if (daysLeft <= 365) {
-        exhaustDate = localDay(nowSec + Math.floor(daysLeft * 86400));
+    if (hasBalance && !expired && (billingMode === "usage" || remainingDays)) {
+      if (cycle) {
+        const sampleSec = !localOnly && updatedSec ? Math.min(nowSec, updatedSec) : nowSec;
+        const elapsed = (sampleSec - cycle.startSec) / 86400;
+        if (elapsed >= 1) dailyAvgBytes = usedBytes / elapsed;
+      } else {
+        dailyAvgBytes = recent.rates.get(q.name) || 0;
+      }
+      if (remainingBytes > 0 && dailyAvgBytes > 0) {
+        const estimate = nowSec + remainingBytes / dailyAvgBytes * 86400;
+        if ((!boundary || estimate < boundary) && estimate <= nowSec + 365 * 86400) {
+          exhaustDate = localDay(estimate);
+        }
       }
     }
 
     out.push({
+      billingMode,
+      usageKnown,
+      localOnly,
+      expired,
+      stale: !!stale,
+      resetDate: resetSec > nowSec ? localDay(resetSec) : "",
+      deadlineDate: remainingDays ? localDay(boundary) : "",
+      deadlineIsExpiry: !!remainingDays && boundary === expireSec,
+      sampleDays: cycle ? 0 : recent.days,
       name: q.name,
       active: q.name === activeSub,
       usedBytes,
@@ -169,13 +193,13 @@ function computeBudgets(quotas, activeSub, settings, db, nowMs = Date.now()) {
       expireSec,
       expireDate: expireSec > 0 ? localDay(expireSec) : "",
       updatedSec,
-      resetDay,
+      resetDay: resetDay || 0,
       customBudgetGB: custom.budgetGB || 0,
       localCycleBytes: cycleLocal.total,
       localCycleBillBytes: cycleLocal.bill,
       dailyAvgBytes: Math.round(dailyAvgBytes),
       dailyAllowanceBytes: Math.round(dailyAllowanceBytes),
-      remainingDays: Math.ceil(cycle.remainingDays),
+      remainingDays,
       exhaustDate,
     });
   }
@@ -225,7 +249,7 @@ class AlertEngine {
 
     // 1. Quota threshold alerts (80%, 90%, 95%)
     for (const b of budgets || []) {
-      if (!b.totalBytes || b.percent <= 0) continue;
+      if (b.expired || !b.totalBytes || b.percent <= 0) continue;
       let highest = 0;
       for (const th of settings.quotaThresholds || []) {
         if (b.percent >= th) highest = th;

@@ -282,6 +282,27 @@ function getSubUsageInRange(db, sub, fromSec, toSec) {
   };
 }
 
+// Use completed local dates with monitoring data. Idle subscriptions still count
+// as zero on those dates. Never divide lifetime provider usage by days this month.
+function recentSubRates(db, nowSec) {
+  const start = new Date(nowSec * 1000);
+  start.setDate(start.getDate() - 7);
+  const from = localDay(start.getTime() / 1000);
+  const to = localDay(nowSec);
+  const { days } = db.prepare(
+    "SELECT COUNT(*) AS days FROM coverage WHERE day >= ? AND day < ? AND seconds > 0",
+  ).get(from, to);
+  const rates = new Map();
+  if (days >= 2) {
+    const rows = db.prepare(
+      `SELECT sub, SUM((d + u) * mult) AS bill FROM usage JOIN coverage USING(day)
+       WHERE day >= ? AND day < ? AND seconds > 0 AND kind = 'proxy' GROUP BY sub`,
+    ).all(from, to);
+    for (const row of rows) rates.set(row.sub, row.bill / days);
+  }
+  return { rates, days };
+}
+
 function getKnownSubscriptions(db) {
   return db
     .prepare("SELECT DISTINCT sub FROM usage WHERE sub != '' ORDER BY sub")
@@ -377,7 +398,17 @@ function queryReport(db, params = {}) {
     }
   }
 
+  const detail = params.withTrendDetail && step > 300 ? new Map() : null;
   for (const r of proxyRows) {
+    if (detail) {
+      let slot = detail.get(r.slot);
+      if (!slot) {
+        slot = { ts: r.slot, d: 0, u: 0 };
+        detail.set(r.slot, slot);
+      }
+      slot.d += Number(r.d) || 0;
+      slot.u += Number(r.u) || 0;
+    }
     const key = step === 86400 ? r.day : Math.floor(r.slot / step) * step;
     const b = binMap.get(key);
     if (b) {
@@ -446,6 +477,7 @@ function queryReport(db, params = {}) {
     step,
     summary,
     trend: bins,
+    trendDetail: detail ? [...detail.values()] : undefined,
     filteredTotal,
     rankings,
     subscriptions: getKnownSubscriptions(db),
@@ -521,6 +553,7 @@ module.exports = {
   getSince,
   getTodaySummary,
   getSubUsageInRange,
+  recentSubRates,
   getKnownSubscriptions,
   queryReport,
   buildCsv,
