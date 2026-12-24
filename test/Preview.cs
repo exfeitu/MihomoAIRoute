@@ -28,10 +28,18 @@ class Preview : RouteTray {
             c.DrawToBitmap(bitmap,new Rectangle(0,0,c.Width,c.Height));
             if(c is Form){
                 var f=(Form)c;
-                using(var crop=bitmap.Clone(new Rectangle(f.PointToScreen(Point.Empty).X-f.Left,f.PointToScreen(Point.Empty).Y-f.Top,f.ClientSize.Width,f.ClientSize.Height),bitmap.PixelFormat)){
-                    crop.Save(Path.Combine(output,name+".png"));
+                var client=f.RectangleToScreen(f.ClientRectangle);
+                client.Offset(-f.Left,-f.Top);
+                // A non-interactive desktop can report off-screen coordinates outside the bitmap.
+                // Keep the full frame in that case. GDI+ reports an invalid crop as OutOfMemory.
+                if(new Rectangle(Point.Empty,bitmap.Size).Contains(client) && client.Width>0 && client.Height>0){
+                    using(var crop=bitmap.Clone(client,bitmap.PixelFormat)){
+                        crop.Save(Path.Combine(output,name+".png"));
+                    }
+                    return;
                 }
-            }else bitmap.Save(Path.Combine(output,name+".png"));
+            }
+            bitmap.Save(Path.Combine(output,name+".png"));
         }
     }
     void Data(int count,bool busy=false,bool paused=false,bool fail=false,bool swap=false){
