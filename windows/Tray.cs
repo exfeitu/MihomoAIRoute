@@ -78,8 +78,8 @@ partial class RouteTray : Form {
         settings.AccessibleName = "监测设置与本地数据";
         hint.SetToolTip(settings, "监测设置与本地数据");
         hint.SetToolTip(top, "复测 Gemini 优先候选");
-        gem = new OutletButton(this, "Gemini");
-        ai = new OutletButton(this, "普通 AI");
+        gem = new OutletButton(this, "Gemini / Antigravity");
+        ai = new OutletButton(this, "GPT");
         gem.Click += (s, e) => ShowOutlet(gem);
         ai.Click += (s, e) => ShowOutlet(ai);
 
@@ -106,10 +106,11 @@ partial class RouteTray : Form {
 
         empty = Theme.Label(this, "正在读取监测状态…", Theme.Body, Theme.Quiet);
         empty.TextAlign = ContentAlignment.MiddleCenter;
+        empty.Click += (s,e) => { if (current.reason != null) BindingHelp(); };
 
         status = Theme.Label(this, "正在启动…", Theme.Small, Theme.Quiet);
         status.Cursor = Cursors.Hand;
-        status.Click += (s,e) => Settings();
+        status.Click += (s,e) => { if (current.reason != null) BindingHelp(); else Settings(); };
         stamp = Theme.Label(this, "", Theme.Small, Theme.Quiet);
         stamp.TextAlign = ContentAlignment.MiddleRight;
         pause = new PaperButton(this, "暂停", "plain", "pause", TogglePause);
@@ -214,15 +215,19 @@ partial class RouteTray : Form {
             dialog.ShowDialog(this);
     }
     void Rebind() {
-        using (var setup = new BindSheet(Info, true)) {
-            if (setup.ShowDialog(this) == DialogResult.OK) {
-                var msg = new Dictionary<string, object>();
-                msg["cmd"] = "route_recheck";
-                SendJson(msg);
-                using (var note = Sheet.Note("已更新绑定", "已在 data 目录生成最新的 MihomoAIRoute.js。\r\n如尚未导入 Clash Party 全局覆写，请导入并启用。", "打开目录", true)) {
-                    if (note.ShowDialog(this) == DialogResult.OK) Process.Start("explorer.exe", "\"" + Home + "\"");
-                }
-            }
+        using (var setup = new BindSheet(Info, File.Exists(Path.Combine(Home, "state.json")), BindRoute)) {
+            if (setup.ShowDialog(this) == DialogResult.OK) ImportGuide();
+        }
+    }
+    void BindingHelp() {
+        using (var note = Sheet.Note(current.reason, current.nextStep, "重新检查", true)) {
+            var bind = new PaperButton(note, "重新绑定", "plain", "", () => note.DialogResult = DialogResult.Retry);
+            bind.Place(18,156,100,38);
+            var open = new PaperButton(note, "打开目录", "plain", "", () => Process.Start("explorer.exe", "\"" + Home + "\""));
+            open.Place(120,156,100,38);
+            var choice = note.ShowDialog(this);
+            if (choice == DialogResult.Retry) Rebind();
+            if (choice == DialogResult.OK) SendJson(new { cmd = "route_recheck" });
         }
     }
     void OpenPanel() { ShowInTaskbar = true; Show(); WindowState = FormWindowState.Normal; Activate(); }
@@ -314,6 +319,7 @@ partial class RouteTray : Form {
         return new RouteStatus {
             pid = Process.GetCurrentProcess().Id, workerPid = alive ? child.Id : 0,
             version = Application.ProductVersion, visible = Visible && WindowState != FormWindowState.Minimized,
+            bindingCode = current.bindingCode, reason = current.reason, nextStep = current.nextStep,
             state = exitRequested || command == RouteCommand.Stop ? "stopping" :
                 !alive ? "offline" : meterStatus.status == null ? "starting" :
                 paused ? "paused" : current.busy ? "scanning" : current.rows == null ? "waiting" : "monitoring",
@@ -413,7 +419,10 @@ partial class RouteTray : Form {
             history.Height = history.RowCount == 0 ? Ui.Px(36) : ClientSize.Height - Ui.Px(routeY + Footer);
         }
         empty.Visible = (activePage == 1 ? history : table).RowCount == 0;
-        if (activePage == 1) empty.Text = "还没有检测记录。完成一次检测后，结果会显示在这里。";
+        empty.Cursor = current.reason == null ? Cursors.Default : Cursors.Hand;
+        empty.TextAlign = current.reason == null ? ContentAlignment.MiddleCenter : ContentAlignment.TopLeft;
+        if (current.reason != null) empty.Text = current.reason + "\r\n" + current.nextStep + "\r\n点击查看绑定操作。";
+        else if (activePage == 1) empty.Text = "还没有检测记录。完成一次检测后，结果会显示在这里。";
         else if (current.rows != null && current.rows.Length > 0) empty.Text = "没有符合条件的节点。选择“全部节点”查看完整列表。";
         else if (current.busy) empty.Text = "正在检测线路，完成后会显示节点排名。";
         else if (stopped) empty.Text = "请从托盘菜单退出，然后重新启动程序。";
@@ -495,17 +504,17 @@ partial class RouteTray : Form {
         hint.SetToolTip(profile,profile.Text);
         stamp.Text = String.IsNullOrEmpty(u.updated) || u.updated == "—" ? "" : "上次完成  " + u.updated;
         gem.UpdateRoute(u.gemini, u.rows == null ? (int?)null : u.rows.Count(x => x.rank > 0), Outlet(u.gemini) != null);
-        ai.UpdateRoute(u.ai, u.rows == null ? (int?)null : u.rows.Count(x => x.ai), Outlet(u.ai) != null);
+        ai.UpdateRoute(u.ai, !u.gpt || u.rows == null ? (int?)null : u.rows.Count(x => x.rank > 0), Outlet(u.ai) != null);
         string message = u.message ?? "正在启动…";
         status.Text = message + (u.total > 0 ? "    " + u.done + " / " + u.total : "");
         status.ForeColor = StatusColor();
-        if (u.rows == null && !u.busy) status.Text = stopped ? "监测已停止" : "等待监测条件就绪";
+        if (u.rows == null && !u.busy) status.Text = stopped ? "监测已停止" : (u.reason ?? message);
         if (paused && !message.StartsWith("已暂停")) status.Text = "已暂停监测";
-        hint.SetToolTip(status, status.Text + "\r\n点击修改监测计划");
+        hint.SetToolTip(status, status.Text + "\r\n" + (u.nextStep ?? (u.bindingCode == "verified" ? "绑定已验证 · 点击修改监测计划" : "点击修改监测计划")));
         hint.SetToolTip(pause, (paused ? "继续" : "暂停") + "监测");
         hint.SetToolTip(gem, gem.Text); hint.SetToolTip(ai, ai.Text);
         RenderRows(false);
-        if (child != null && !userPickedTab && activePage == 0 && u.rows == null && !u.busy) {
+        if (child != null && !userPickedTab && activePage == 0 && u.rows == null && !u.busy && u.reason == null) {
             SelectTab(2);
         }
         Invalidate();

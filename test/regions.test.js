@@ -48,6 +48,7 @@ test("watch migrates US-first once and applies region changes without scheduling
   });
   t.mock.method(party, "controller", () => async () => ({ proxies: {} }));
   t.mock.method(party, "snapshot", () => ({ rows, guard() {} }));
+  t.mock.method(party, "verify", async () => ({}));
   const commit = t.mock.method(party, "commit", async (opts, snap, state) =>
     write(state),
   );

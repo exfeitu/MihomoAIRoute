@@ -129,6 +129,8 @@ internal static class Airoute {
                 Console.WriteLine(ProductInfo.DisplayName + " v{0}  {1}  PID {2}  后台 {3}  流量记录 {4}",
                     result.version, result.state, result.pid, result.workerPid, result.meter);
             else Console.WriteLine("已发送 " + verb);
+            if (!json && verb == "status" && !String.IsNullOrEmpty(result.reason))
+                Console.WriteLine(result.reason + "。 " + result.nextStep);
             return 0;
         } catch (Exception e) {
             string message = e is TimeoutException ? "控制通道无响应，请确认程序支持 CLI 并已就绪" : e.GetBaseException().Message;

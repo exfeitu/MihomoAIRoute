@@ -30,7 +30,13 @@ function fixture(names = ["Tokyo A", "JP-2", "HK 01", "DE"]) {
     dns: { enable: true },
   };
 }
-const seed = { groups: ["Example"], records: [], scoped: true, id: "test" };
+const seed = {
+  groups: ["Example"],
+  records: [],
+  scoped: true,
+  id: "test",
+  gpt: true,
+};
 const ok = (r, n) => ({
   id: r.id,
   ai: true,
@@ -104,13 +110,9 @@ test("standalone JS is idempotent, scoped and pinned to endpoints", () => {
   const actual = apply(cfg);
   assert.deepEqual(actual, proposed(cfg, state));
   assert.deepEqual(actual, apply(actual));
-  assert.deepEqual(actual["proxy-groups"].at(-2).proxies, ["JP-2", "Tokyo A"]);
-  assert.deepEqual(actual["proxy-groups"].at(-1).proxies, [
-    "Tokyo A",
-    "JP-2",
-    "DE",
-  ]);
-  assert.equal(actual.rules[0], "DOMAIN-SUFFIX,google.com,Gemini·自动切换");
+  assert.deepEqual(actual["proxy-groups"].at(-1).proxies, ["JP-2", "Tokyo A"]);
+  assert.equal(actual["proxy-groups"].length, cfg["proxy-groups"].length + 1);
+  assert.equal(actual.rules[0], "DOMAIN,gemini.google.com,AI Route·统一出口");
   assert.deepEqual(actual.rules.slice(-2), cfg.rules);
   const second = fixture();
   second["proxy-groups"][0].name = "Other";
@@ -118,7 +120,7 @@ test("standalone JS is idempotent, scoped and pinned to endpoints", () => {
   for (const p of cfg.proxies) p.port++;
   const empty = apply(cfg);
   assert.deepEqual(empty["proxy-groups"].at(-1).proxies, ["REJECT"]);
-  assert.deepEqual(empty["proxy-groups"].at(-2).proxies, ["REJECT"]);
+  assert.ok(empty.rules.includes("DOMAIN,gemini.google.com,AI Route·统一出口"));
   assert.ok(!empty.rules.includes("DOMAIN-SUFFIX,google.com,Gemini·自动切换"));
 });
 test("new nodes, removal, priority and full scans are independently selected", () => {
@@ -129,6 +131,12 @@ test("new nodes, removal, priority and full scans are independently selected", (
   const revised = fixture();
   revised.proxies[0].udp = true;
   assert.equal(jobs(inventory(revised), state, "check").rows.length, 1);
+  const reversed = fixture();
+  reversed.proxies.reverse();
+  assert.deepEqual(
+    inventory(reversed).map((r) => r.id),
+    rows.map((r) => r.id).reverse(),
+  );
   assert.equal(jobs(rows, state, "top").rows.length, 2);
   assert.equal(jobs(rows, state, "full").kind, "full");
   const changed = inventory(fixture(["Tokyo A", "new JP", "HK 01"]));
@@ -152,7 +160,7 @@ test("Gemini defaults to score and accepts a custom region order without changin
   }));
   results[4].rounds.pop();
   const original = merge(rows, seed, { rows, kind: "full" }, results);
-  const names = (state) => proposed(cfg, state)["proxy-groups"].at(-2).proxies;
+  const names = (state) => proposed(cfg, state)["proxy-groups"].at(-1).proxies;
   assert.deepEqual(names(original), ["SG-1", "JP-1", "US-2", "US-1"]);
   const multi = reorderGemini(rows, original, ["CA", "JP", "US"]);
   assert.deepEqual(names(multi), ["JP-1", "US-2", "US-1", "SG-1"]);
@@ -162,18 +170,18 @@ test("Gemini defaults to score and accepts a custom region order without changin
   assert.throws(() => reorderGemini(rows.slice(1), original, []), /stale/);
   const first = reorderGemini(rows, multi, ["US"]);
   const groups = proposed(cfg, first)["proxy-groups"];
-  assert.equal(groups.at(-2).type, "fallback");
-  assert.equal(groups.at(-1).type, "url-test");
-  assert.deepEqual(groups.at(-2).proxies, ["US-2", "US-1", "SG-1", "JP-1"]);
+  assert.equal(groups.at(-1).type, "fallback");
+  assert.equal(groups.at(-1).name, "AI Route·统一出口");
+  assert.deepEqual(groups.at(-1).proxies, ["US-2", "US-1", "SG-1", "JP-1"]);
   assert.deepEqual(
-    groups.at(-1).proxies,
-    rows.map((r) => r.p.name),
+    first.records[0].ai,
+    rows.map((r) => r.id),
   );
   // 只复测一条美国线路时，其他节点保留历史成绩并一起参与排序。
   const retest = merge(rows, first, { rows: [rows[1]], kind: "delta" }, [
     { ...results[1], score: 100, rounds: [100, 100, 100] },
   ]);
-  assert.deepEqual(proposed(cfg, retest)["proxy-groups"].at(-2).proxies, [
+  assert.deepEqual(proposed(cfg, retest)["proxy-groups"].at(-1).proxies, [
     "US-1",
     "US-2",
     "SG-1",
@@ -186,7 +194,7 @@ test("Gemini defaults to score and accepts a custom region order without changin
     { rows: failed, kind: "delta" },
     failed.map((r) => ({ id: r.id, loc: r.cc, ai: false })),
   );
-  assert.deepEqual(proposed(cfg, next)["proxy-groups"].at(-2).proxies, [
+  assert.deepEqual(proposed(cfg, next)["proxy-groups"].at(-1).proxies, [
     "SG-1",
     "JP-1",
   ]);
@@ -255,6 +263,7 @@ function setup(t) {
   ])
     atomic(p, v);
   init(opts, process.execPath);
+  atomic(opts.runtime, JSON.stringify(proposed(fixture(), json(opts.db))));
   fs.copyFileSync(
     path.join(home, "MihomoAIRoute.js"),
     path.join(home, "override", "sample.js"),
@@ -286,6 +295,22 @@ test("failed reload restores every original byte and retries original runtime", 
   let reloads = 0;
   const call = async (u) => {
     if (u === "/configs") return { mode: "rule" };
+    if (u === "/proxies")
+      return {
+        proxies: { "AI Route·统一出口": { all: ["REJECT"], now: "REJECT" } },
+      };
+    if (u === "/rules")
+      return {
+        rules: json(opts.runtime).rules.map((line) => ({
+          type: line.startsWith("AND,")
+            ? "AND"
+            : line.startsWith("DOMAIN-SUFFIX,")
+              ? "DomainSuffix"
+              : "Domain",
+          proxy: line.split(",").at(-1),
+          payload: line.split(",")[1],
+        })),
+      };
     if (++reloads === 1) throw Error("simulated");
     return 204;
   };

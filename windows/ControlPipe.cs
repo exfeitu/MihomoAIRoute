@@ -11,6 +11,7 @@ using System.Web.Script.Serialization;
 internal sealed class RouteStatus {
     public int pid, workerPid;
     public string version, state, meter, error;
+    public string bindingCode, reason, nextStep;
     public bool paused, busy, visible;
 }
 

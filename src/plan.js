@@ -17,9 +17,11 @@ const inventory = (cfg) => {
   return rows.map((r) => ({ ...r, revision: hash(JSON.stringify(r.p)) }));
 };
 // 这里把 policy.js 的 main 函数本身写进覆写脚本。函数内部不能依赖 Node 的 require 或外部变量。
-function render(records, scoped = true) {
+function render(records, scoped = true, ticket = "") {
   return (
-    "// MihomoAIRoute · generated\nfunction main(config) {\nreturn (" +
+    "// MihomoAIRoute · generated " +
+    ticket +
+    "\nfunction main(config) {\nreturn (" +
     main.toString().replace(/\r\n/g, "\n") +
     ")(config, " +
     JSON.stringify(records) +
@@ -58,7 +60,16 @@ function rankGemini(results, order) {
   const tier = new Map(order.map((cc, index) => [cc, index]));
   const rank = (node) => tier.get(node.loc) ?? order.length;
   return results
-    .filter((x) => x.ai && x.score && x.rounds?.length === 3)
+    .filter(
+      (x) =>
+        x.ai === true &&
+        geminiRegions.includes(x.loc) &&
+        Number.isFinite(x.score) &&
+        x.score > 0 &&
+        Array.isArray(x.rounds) &&
+        x.rounds.length === 3 &&
+        x.rounds.every((ms) => Number.isFinite(ms) && ms > 0),
+    )
     .sort((a, b) => rank(a) - rank(b) || a.score - b.score)
     .map((x) => x.id);
 }
@@ -69,7 +80,7 @@ function reorderGemini(rows, state, order) {
   const records = state.records.map((record) => {
     if (!eq(record.groups, state.groups)) return record;
     if (
-      jobs(rows, state, "check") ||
+      (state.results?.length && jobs(rows, state, "check")) ||
       !eq(new Set(priority), new Set(record.priority))
     )
       throw Error("stale");
@@ -99,6 +110,8 @@ function merge(rows, state, job, updates, now = Date.now()) {
   const record = {
     groups: state.groups,
     known: ids(results),
+    stamps: Object.fromEntries(rows.map((r) => [r.id, r.stamp])),
+    gpt: state.gpt !== false,
     ai,
     priority,
     pageOK: priority,
@@ -118,22 +131,57 @@ function merge(rows, state, job, updates, now = Date.now()) {
     updated: now,
   };
 }
-// 提交前先在副本上运行覆写。重复运行必须得到相同配置，两个新策略组的成员和顺序也必须与计划一致。
+// 每台机器的导入文件只管理当前绑定的订阅，不携带其他订阅的历史候选。
+const managed = ["AI Route·统一出口"];
+const activeRecords = (state) =>
+  state.records.filter((x) => eq(x.groups, state.groups));
+const scriptFor = (state) =>
+  render(activeRecords(state), true, state.bindingId);
+
+// 只移除能够由上次已验证记录完整复现的部分，保留其余规则、顺序和策略组。
+function withoutRoutes(runtime, state) {
+  const own = groups(runtime).filter((g) => managed.includes(g.name));
+  const rules = runtime.rules || [];
+  const n = rules.findIndex(
+    (r) => !managed.some((name) => String(r).endsWith("," + name)),
+  );
+  const base = {
+    ...runtime,
+    "proxy-groups": groups(runtime).filter((g) => !managed.includes(g.name)),
+    rules: rules.slice(n === -1 ? rules.length : n),
+  };
+  if (
+    !own.length ||
+    !eq(main(structuredClone(base), activeRecords(state)), runtime)
+  )
+    throw Error("sync");
+  return base;
+}
+
+// 提交前先在副本上运行覆写。重复运行必须得到相同配置，成员和顺序也必须与计划一致。
 function proposed(runtime, state) {
   const record = state.records.find((x) => eq(x.groups, state.groups));
   const members = new Map(inventory(runtime).map((r) => [r.id, r.p.name]));
   const cfg = main(
     structuredClone(runtime),
-    state.records,
+    activeRecords(state),
     false,
     state.scoped,
   );
-  if (!eq(cfg, main(structuredClone(cfg), state.records, false, state.scoped)))
+  if (
+    !eq(
+      cfg,
+      main(structuredClone(cfg), activeRecords(state), false, state.scoped),
+    )
+  )
     throw Error("repeat");
-  const planned = groups(cfg).slice(-2);
-  for (const [i, ids] of [record.priority, record.ai].entries()) {
+  const planned = groups(cfg).filter((g) => managed.includes(g.name));
+  const expectedLists = [record.priority];
+  if (planned.length !== expectedLists.length) throw Error("unexpected");
+  for (const [i, ids] of expectedLists.entries()) {
     const expected = ids.length ? ids.map((id) => members.get(id)) : ["REJECT"];
-    if (!eq(planned[i].proxies, expected)) throw Error("unexpected");
+    if (planned[i].name !== managed[i] || !eq(planned[i].proxies, expected))
+      throw Error("unexpected");
   }
   return cfg;
 }
@@ -144,6 +192,9 @@ function safeLabel(n) {
     : "已隐藏";
 }
 module.exports = {
+  managed,
+  scriptFor,
+  withoutRoutes,
   main,
   hash,
   groups,

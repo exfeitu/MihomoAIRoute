@@ -331,7 +331,7 @@ internal sealed class OutletButton : Button {
         Color bg = hot && Enabled ? Theme.Sand : Theme.Paper;
         Theme.Box(g, new Rectangle(0,0,w,h), 12, bg, Focused && ShowFocusCues ? Theme.Clay : Theme.Line);
         if (!compact) {
-            bool gemini = service == "Gemini";
+            bool gemini = service.StartsWith("Gemini", StringComparison.Ordinal);
             using (var bubble = new SolidBrush(gemini ? Theme.Warm : Theme.GreenSoft))
                 g.FillEllipse(bubble, pad, h/2 - 16, 32, 32);
             Theme.Glyph(g, gemini ? "spark" : "nodes", pad+8, h/2-8, gemini ? Theme.Clay : Theme.Green);

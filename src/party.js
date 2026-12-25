@@ -5,7 +5,18 @@ const { spawnSync } = require("node:child_process");
 const { isDeepStrictEqual: eq } = require("node:util");
 const { setTimeout: sleep } = require("node:timers/promises");
 const Y = require("yaml");
-const { groups, inventory, render, hash, proposed } = require("./plan");
+const {
+  groups,
+  inventory,
+  hash,
+  proposed,
+  managed,
+  scriptFor,
+  withoutRoutes,
+  merge,
+  jobs,
+} = require("./plan");
+const { randomUUID } = require("node:crypto");
 const read = (p) => fs.readFileSync(p, "utf8");
 const yaml = (p) => Y.parse(read(p), { merge: true, logLevel: "silent" });
 const json = (p) => JSON.parse(read(p).replace(/^\uFEFF/, ""));
@@ -35,26 +46,70 @@ function file(dir, id, ext) {
   if (!/^[\w-]+$/.test(id)) throw Error("id");
   return path.join(dir, id + ext);
 }
+// 匹配只认已保存的摘要。组名和生成标记仅用于提示冲突，不构成写入授权。
+function scripts(opts) {
+  const items = fs.existsSync(opts.overrides)
+    ? yaml(opts.overrides)?.items || []
+    : [];
+  return items
+    .filter((x) => x?.ext === "js")
+    .map((x) => {
+      const script = file(path.join(opts.party, "override"), x.id, ".js");
+      const text = fs.existsSync(script)
+        ? read(script)
+            .replace(/^\uFEFF/, "")
+            .replace(/\r\n/g, "\n")
+            .trim()
+        : "";
+      const decoded = text.replace(/\\u([\da-f]{4})/gi, (_, hex) =>
+        String.fromCharCode(parseInt(hex, 16)),
+      );
+      return {
+        script,
+        global: x.global === true,
+        digest: text && hash(text),
+        shared: decoded.includes(managed[0]),
+        related:
+          /MihomoAIRoute|Gemini·自动切换|AI·避开港澳台|AI Route·统一出口/.test(
+            decoded,
+          ),
+      };
+    });
+}
+function unbound(code) {
+  throw Object.assign(Error("unbound"), { bindingCode: code });
+}
+function conflict(opts) {
+  const names = [...managed, "AI·避开港澳台", "Gemini·自动切换"];
+  return (
+    (fs.existsSync(opts.runtime) &&
+      groups(yaml(opts.runtime)).some((g) => names.includes(g?.name))) ||
+    scripts(opts).some((x) => x.global && x.related)
+  );
+}
 function detect(opts) {
   const pf = yaml(opts.profiles);
   const id = pf?.current;
   const row = (pf?.items || []).find((x) => x && x.id === id);
   if (!row) throw Error("setup");
   const target = yaml(file(path.join(opts.party, "profiles"), id, ".yaml"));
-  const managed = new Set(["AI·避开港澳台", "Gemini·自动切换"]);
+  const excluded = new Set([...managed, "AI·避开港澳台", "Gemini·自动切换"]);
   const groupNames = groups(target)
     .map((g) => g && g.name)
-    .filter((n) => typeof n === "string" && n && !managed.has(n));
+    .filter((n) => typeof n === "string" && n && !excluded.has(n));
   const suggested =
     groupNames.find((n) => n === row.name) || groupNames[0] || "";
   return {
     id,
+    conflict: conflict(opts),
+    gpt: !fs.existsSync(opts.db) || json(opts.db).gpt !== false,
     profileName: row.name || "",
     groups: groupNames,
     suggestedGroup: suggested,
   };
 }
-function init(opts, core, group, force = false) {
+function init(opts, core, group, force = false, choice = {}) {
+  if (fs.existsSync(opts.pending)) throw Error("recover");
   if (!force && fs.existsSync(opts.db)) throw Error("exists");
   const pf = yaml(opts.profiles),
     id = pf.current;
@@ -62,24 +117,74 @@ function init(opts, core, group, force = false) {
   if (!row || !fs.existsSync(core) || !path.isAbsolute(core))
     throw Error("setup");
   const target = yaml(file(path.join(opts.party, "profiles"), id, ".yaml"));
-  inventory(target);
+  const rows = inventory(target);
+  if (choice.profileId != null && choice.profileId !== id)
+    throw Error("inactive");
   const label = group || row.name;
   if (!label || !groups(target).some((x) => x.name === label))
     throw Error("group");
-  const seed = render([]);
-  atomic(path.join(opts.home, "MihomoAIRoute.js"), seed);
-  atomic(
-    opts.db,
-    JSON.stringify({
-      id,
+  if (groups(target).some((g) => managed.includes(g.name)))
+    unbound("group_conflict");
+  if (!choice.confirmed && (force || conflict(opts))) unbound("confirmation");
+  const old = fs.existsSync(opts.db) ? json(opts.db) : {};
+  const same = old.id === id && eq(old.groups, [label]);
+  // 生成独立导入文件，不编辑 Clash Party。每次确认都生成新标记，旧脚本不会被自动认领。
+  const next = {
+    id,
+    groups: [label],
+    core,
+    scoped: true,
+    bindingId: randomUUID(),
+    gpt: choice.gpt !== false,
+    geminiRegions: old.geminiRegions || [],
+    history: old.history || [],
+    records: (old.records || []).filter((r) => !eq(r.groups, [label])),
+  };
+  if (
+    same &&
+    old.results?.length &&
+    old.revisions &&
+    !jobs(rows, old, "check")
+  ) {
+    const fresh = merge(rows, next, { rows, kind: "full" }, old.results);
+    Object.assign(next, {
+      records: fresh.records,
+      results: old.results,
+      revisions: old.revisions,
+      full: old.full,
+      top: old.top,
+      updated: old.updated,
+    });
+  } else {
+    next.records.push({
       groups: [label],
-      core,
-      scoped: true,
-      records: [],
-      scriptHash: hash(seed.trim()),
-      history: [],
-    }),
-  );
+      known: [],
+      stamps: {},
+      ai: [],
+      priority: [],
+      pageOK: [],
+      noGemini: [],
+      gpt: next.gpt,
+    });
+  }
+  const seed = scriptFor(next);
+  next.scriptHash = hash(seed.trim());
+  const local = path.join(opts.home, "MihomoAIRoute.js");
+  const previous = fs.existsSync(local) ? fs.readFileSync(local) : null;
+  if (previous)
+    fs.copyFileSync(
+      local,
+      local + ".bak-" + next.bindingId,
+      fs.constants.COPYFILE_EXCL,
+    );
+  atomic(local, seed);
+  try {
+    atomic(opts.db, JSON.stringify(next));
+  } catch (e) {
+    if (previous) atomic(local, previous);
+    else fs.unlinkSync(local);
+    throw e;
+  }
 }
 // 节点检测可能持续几分钟。返回的 guard 会重新比对开始时的文件摘要，防止把旧结果写进新订阅。
 function snapshot(opts, state) {
@@ -87,21 +192,20 @@ function snapshot(opts, state) {
   if (pf.current !== state.id || !pf.items.some((x) => x.id === state.id))
     throw Error("inactive");
   const profile = file(path.join(opts.party, "profiles"), state.id, ".yaml");
-  const active = (yaml(opts.overrides)?.items || [])
-    .filter((x) => x.global && x.ext === "js")
-    .map((x) => file(path.join(opts.party, "override"), x.id, ".js"))
-    .filter(
-      (p) =>
-        fs.existsSync(p) &&
-        hash(
-          read(p)
-            .replace(/^\uFEFF/, "")
-            .replace(/\r\n/g, "\n")
-            .trim(),
-        ) === state.scriptHash,
-    );
-  if (active.length !== 1) throw Error("unbound");
-  const script = active[0];
+  const all = scripts(opts);
+  const matching = all.filter((x) => x.digest && x.digest === state.scriptHash);
+  const active = matching.filter((x) => x.global);
+  if (active.length > 1) unbound("multiple_matches");
+  if (!active.length) {
+    if (matching.length) unbound("global_disabled");
+    if (all.some((x) => x.related || (x.global && x.digest)))
+      unbound("script_mismatch");
+    unbound("not_imported");
+  }
+  if (!state.bindingId) unbound("legacy");
+  const script = active[0].script;
+  if (all.some((x) => x.global && x.script !== script && x.shared))
+    unbound("group_conflict");
   const watched = [
     opts.profiles,
     profile,
@@ -109,6 +213,9 @@ function snapshot(opts, state) {
     script,
     opts.runtime,
     opts.db,
+    ...all
+      .filter((x) => x.global && x.digest && x.script !== script)
+      .map((x) => x.script),
   ];
   const check = () => watched.map((p) => hash(fs.readFileSync(p)));
   const before = check();
@@ -120,11 +227,19 @@ function snapshot(opts, state) {
     !state.groups.every((n) => groups(cfg).some((g) => g.name === n))
   )
     throw Error("sync");
+  if (groups(cfg).some((g) => managed.includes(g.name)))
+    unbound("group_conflict");
+  const base = withoutRoutes(runtime, state);
   const guard = () => {
-    if (!eq(before, check())) throw Error("changed");
+    try {
+      if (eq(before, check()) && eq(all, scripts(opts))) return;
+    } catch {
+      /* 文件被删、移动或正在重写时同样不能提交 */
+    }
+    throw Error("changed");
   };
   guard();
-  return { script, runtime, rows: inventory(cfg), guard };
+  return { script, runtime, base, rows: inventory(cfg), guard };
 }
 function controller() {
   const prefix = "\\\\.\\pipe\\";
@@ -166,17 +281,27 @@ const reload = (opts, call) =>
 async function verify(cfg, call) {
   const ps = (await call("/proxies")).proxies;
   if ((await call("/configs")).mode !== "rule") throw Error("mode");
-  for (const g of groups(cfg).slice(-2)) {
+  for (const g of groups(cfg).filter((g) => managed.includes(g.name))) {
     if (!eq(ps[g.name]?.all, g.proxies) || !g.proxies.includes(ps[g.name]?.now))
       throw Error("verify");
   }
   const rules = (await call("/rules")).rules;
-  if (
-    !rules.length ||
-    rules[0].proxy !== "Gemini·自动切换" ||
-    rules[0].payload !== cfg.rules[0].split(",")[1]
-  )
-    throw Error("verify");
+  for (const [i, line] of cfg.rules.entries()) {
+    const target = managed.find((n) => line.endsWith("," + n));
+    if (!target) break;
+    const type = line.startsWith("AND,")
+      ? "AND"
+      : line.startsWith("DOMAIN-SUFFIX,")
+        ? "DomainSuffix"
+        : "Domain";
+    if (
+      rules[i]?.proxy !== target ||
+      rules[i]?.type !== type ||
+      (type !== "AND" && rules[i].payload !== line.split(",")[1])
+    )
+      throw Error("verify");
+  }
+  return ps;
 }
 function syntax(opts, core, body) {
   const dir = fs.mkdtempSync(path.join(opts.home, "check-"));
@@ -219,14 +344,14 @@ async function rollback(opts, call) {
   files.forEach((p, i) => atomic(p, originals[i]));
   await reload(opts, call);
   const cfg = yaml(opts.runtime);
-  if (groups(cfg).some((g) => g.name === "Gemini·自动切换"))
+  if (groups(cfg).some((g) => managed.includes(g.name)))
     await verify(cfg, call);
   fs.unlinkSync(opts.pending);
 }
 // 先校验，后写入。配置没有变化时仍需核对内核实际状态，但可以省去重载。
 async function commit(opts, snap, state, call, validate = syntax) {
-  const cfg = proposed(snap.runtime, state);
-  const code = render(state.records, state.scoped);
+  const cfg = proposed(snap.base, state);
+  const code = scriptFor(state);
   const body = Y.stringify(cfg, { lineWidth: 0 });
   if (!eq(cfg, Y.parse(body))) throw Error("yaml");
   state.scriptHash = hash(code.trim());
@@ -291,6 +416,7 @@ module.exports = {
   paths,
   json,
   detect,
+  conflict,
   init,
   snapshot,
   controller,

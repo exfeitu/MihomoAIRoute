@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using System.IO;
 using System.Diagnostics;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 internal class Sheet : Form {
@@ -195,20 +196,26 @@ internal class Sheet : Form {
 
 internal sealed class BindSheet : Sheet {
     class DetectResult {
-        public string profileName, suggestedGroup;
+        public string id, profileName, suggestedGroup;
+        public bool conflict, gpt;
         public string[] groups;
     }
     readonly PaperSelect core, group;
     readonly Label subInfo, error;
     readonly Func<string, ProcessStartInfo> info;
-    readonly bool rebindMode;
-    internal BindSheet(Func<string, ProcessStartInfo> engine, bool rebind = false) : base(rebind ? "修改内核与订阅绑定" : "绑定当前订阅", 398, "生成覆写", true) {
+    readonly Func<string,string,string,bool,Task<SettingsReply>> bind;
+    readonly PaperButton gpt;
+    readonly Label warning;
+    DetectResult detected;
+    internal BindSheet(Func<string, ProcessStartInfo> engine, bool rebind = false,
+        Func<string,string,string,bool,Task<SettingsReply>> request = null)
+        : base(rebind ? "修改内核与订阅绑定" : "绑定当前订阅", 456, "生成覆写", true) {
         info = engine;
-        rebindMode = rebind;
+        bind = request;
         if (CancelButton is Control) {
             var c = (Control)CancelButton;
-            c.Text = "暂不绑定";
-            c.Place(244, 398 - 64, 96, 38);
+            c.Text = "保留现状";
+            c.Place(244, 456 - 64, 96, 38);
         }
         subInfo = Theme.Label(this, "自动识别 Clash Party 当前在用订阅与 Mihomo 内核", Theme.Small, Theme.Quiet);
         subInfo.Place(26, 58, 428, 24);
@@ -227,15 +234,25 @@ internal sealed class BindSheet : Sheet {
         var rescan = new PaperButton(this, "重新识别", "outline", "", AutoDetect);
         rescan.Place(366, 202, 88, 36);
 
-        Theme.Label(this, "如暂时仅使用流量账本，点击“暂不绑定”即可直接进入。", Theme.Tiny, Theme.Quiet).Place(26, 250, 428, 24);
-        error = Theme.Label(this, "", Theme.Small, Theme.Red); error.Place(26, 280, 428, 34);
+        gpt = new PaperButton(this, "同时接管 GPT", "plain", "", null);
+        gpt.Place(26,246,428,40);
+        gpt.Active = true;
+        gpt.AccessibleRole = AccessibleRole.CheckButton;
+        gpt.Click += (s,e) => gpt.Active = !gpt.Active;
+        warning = Theme.Label(this, "Gemini 与 Antigravity 仅使用三轮合格节点。", Theme.Small, Theme.Quiet);
+        warning.TextAlign = ContentAlignment.TopLeft;
+        warning.Place(26,295,428,50);
+        error = Theme.Label(this, "", Theme.Small, Theme.Red);
+        error.TextAlign = ContentAlignment.TopLeft;
+        error.Place(26,345,428,44);
         confirm.DialogResult = DialogResult.None;
-        confirm.Click += (s, e) => CreateOverride();
+        confirm.Click += async (s, e) => await CreateOverride();
         if (info != null) AutoDetect();
         ActiveControl = confirm;
     }
     void AutoDetect() {
         error.Text = "";
+        detected = null;
         var cores = ProcessLookup.FindMihomoExecutables();
         core.SetItems(cores, cores.Length > 0 ? cores[0] : "");
 
@@ -247,6 +264,10 @@ internal sealed class BindSheet : Sheet {
                 if (proc.ExitCode == 0 && !string.IsNullOrEmpty(output)) {
                     var res = new JavaScriptSerializer().Deserialize<DetectResult>(output);
                     if (res != null) {
+                        detected = res;
+                        gpt.Active = res.gpt;
+                        warning.Text = res.conflict ? "检测到已有 AI 覆写或策略组。可保留现状，或另行生成独立脚本。不会覆盖原全局脚本。" :
+                            "Gemini 与 Antigravity 仅使用三轮合格节点。GPT 共用同一出口。没有候选时拒绝连接。";
                         if (!string.IsNullOrEmpty(res.profileName)) {
                             subInfo.Text = "当前在用订阅 · " + res.profileName;
                             subInfo.ForeColor = Theme.Green;
@@ -270,24 +291,24 @@ internal sealed class BindSheet : Sheet {
             }
         }
     }
-    void CreateOverride() {
+    async Task CreateOverride() {
         var exe = (core.SelectedValue ?? "").Trim();
         if (!File.Exists(exe) || !Path.IsPathRooted(exe) || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(exe), @"^mihomo(?:-alpha|-smart)?\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) {
             error.Text = "未检测到 Mihomo 内核，请先启动 Clash Party 后点“重新识别”，或手动选择文件。"; core.Focus(); return;
         }
         var name = (group.SelectedValue ?? "").Trim();
         if (name.Contains("\"") || name.EndsWith("\\")) { error.Text = "请检查策略组名中的引号或末尾反斜杠。"; group.Focus(); return; }
-        using (var proc = Process.Start(info((rebindMode ? "reinit \"" : "init \"") + exe + "\" \"" + name + "\""))) {
-            string result = proc.StandardOutput.ReadToEnd(); proc.WaitForExit();
-            if (proc.ExitCode != 0) {
-                error.Text = "绑定失败，请检查当前订阅和策略组名。";
-                try {
-                    var response = new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string, string>>(result);
-                    if (response.ContainsKey("message")) error.Text = response["message"];
-                } catch (ArgumentException) { } catch (InvalidOperationException) { }
-                return;
-            }
+        if (detected == null || bind == null) { error.Text = "请先重新识别当前订阅。"; return; }
+        using (var note = Sheet.Note("确认生成独立覆写", "仅更新本地绑定和导入文件。保留含自定义规则的脚本。新脚本无合格节点时拒绝目标连接。", "确认生成", true)) {
+            ((Control)note.CancelButton).Text = "保留现状";
+            note.AcceptButton = note.CancelButton;
+            if (note.ShowDialog(this) != DialogResult.OK) return;
         }
+        Enabled = false;
+        var reply = await bind(exe, name, detected.id, gpt.Active);
+        if (IsDisposed) return;
+        Enabled = true;
+        if (reply.error != null) { error.Text = reply.error; return; }
         DialogResult = DialogResult.OK;
     }
 }

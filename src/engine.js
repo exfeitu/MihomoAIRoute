@@ -8,8 +8,10 @@ const {
   atomic,
   paths,
   detect,
+  conflict,
   init,
   snapshot,
+  verify,
   json,
   controller,
   commit,
@@ -18,6 +20,53 @@ const {
 const { scan } = require("./probe");
 const { ScheduleBook, keys } = require("./schedule");
 const { connectMeter } = require("./meter_ipc");
+// 对外只传稳定的原因码与固定文案，不能把路径、节点或脚本内容带入 CLI。
+const guidance = {
+  setup: ["尚未生成绑定脚本", "在监测设置中选择内核与当前订阅，生成独立覆写。"],
+  confirmation: [
+    "发现已有 AI 策略组或覆写",
+    "可保留原状。要启用精准分流，请确认生成独立脚本。",
+  ],
+  inactive: ["当前订阅与绑定不一致", "切回原订阅，或为当前订阅重新绑定。"],
+  not_imported: [
+    "尚未导入覆写",
+    "导入 data 目录的 MihomoAIRoute.js，启用全局并重新应用。",
+  ],
+  global_disabled: [
+    "覆写未启用全局",
+    "在 Clash Party 中启用该脚本的全局开关并重新应用。",
+  ],
+  script_mismatch: [
+    "覆写内容不匹配",
+    "保留原覆写，检查脚本来源。需要迁移时生成独立脚本。",
+  ],
+  multiple_matches: [
+    "多个全局覆写匹配",
+    "只保留一份匹配脚本全局启用，再重新应用。",
+  ],
+  group_conflict: [
+    "独立策略组名称冲突",
+    "请检查同名策略组，保留原配置或解除冲突后重试。",
+  ],
+  legacy: [
+    "旧版覆写等待迁移",
+    "可保留原状。要启用精准分流，请确认生成独立脚本。",
+  ],
+  sync: [
+    "运行配置尚未同步",
+    "请使用规则模式，将独立覆写放在最后执行并重新应用。",
+  ],
+  verify: [
+    "内核尚未应用精准规则",
+    "检查覆写顺序和策略组冲突，重新应用后再检查。",
+  ],
+  mode: ["当前不是规则模式", "切换到规则模式并重新应用配置。"],
+  pipe: [
+    "未连接到唯一的内核",
+    "检查 Clash Party 是否已运行，且只有一个控制管道。",
+  ],
+  changed: ["检测期间配置已变更", "本次结果未写入，将重新核对绑定。"],
+};
 const errors = {
   regions: "地区顺序无效，请勿重复选择",
   stale: "节点已变更，请先检查订阅变化或执行全量检测",
@@ -50,6 +99,8 @@ function view(state, rows) {
     (r) => r.groups.join("\n") === state.groups.join("\n"),
   );
   return {
+    bindingCode: "verified",
+    gpt: state.gpt !== false,
     profile: safeLabel(state.groups[0]),
     geminiRegions: state.geminiRegions ?? [],
     updated: localTime(state.updated),
@@ -125,17 +176,21 @@ async function run(opts, command, send) {
     }
     busy = true;
     try {
-      if (!fs.existsSync(opts.db)) throw Error("setup");
-      const api = controller();
-      if (fs.existsSync(opts.pending)) await rollback(opts, api);
+      if (!fs.existsSync(opts.db))
+        throw Error(conflict(opts) ? "confirmation" : "setup");
+      if (fs.existsSync(opts.pending)) await rollback(opts, controller());
       const state = json(opts.db);
       const snap = snapshot(opts, state);
-      const ps = (await api("/proxies")).proxies;
-      const current = (name) => safeLabel(ps[name]?.now || "—");
+      const api = controller();
+      const ps = await verify(snap.runtime, api);
+      const current = (name) =>
+        ps[name]?.now === "REJECT"
+          ? "无合格节点 · 已阻止"
+          : safeLabel(ps[name]?.now || "—");
       display = {
         ...view(state, snap.rows),
-        gemini: current("Gemini·自动切换"),
-        ai: current("AI·避开港澳台"),
+        gemini: current("AI Route·统一出口"),
+        ai: state.gpt !== false ? current("AI Route·统一出口") : "GPT 未接管",
       };
       // 兼容两种入口：命令行 check 只读状态，界面“检查订阅变化”传 delta，
       // 交给 jobs 时才叫 check。自动计划在绑定验证成功后才消费到期时间。
@@ -228,13 +283,18 @@ async function run(opts, command, send) {
       }
     } catch (e) {
       busy = false;
-      const key = e.message;
-      if (["inactive", "unbound", "setup", "sync", "pipe"].includes(key))
-        display = {};
+      const key = e.bindingCode || e.message;
+      const guide = Object.hasOwn(guidance, key) && guidance[key];
+      if (guide) {
+        refresh = true;
+        display = { bindingCode: key, reason: guide[0], nextStep: guide[1] };
+      }
       // 前置条件未满足时稍后重试；已经领取的任务不会因探测失败反复消耗流量。
       backoff =
         refresh || (book && book.next() <= Date.now()) ? Date.now() + 60000 : 0;
-      const message = errors[key] || "检查失败，请检查配置和内核状态";
+      const message = guide
+        ? guide[0]
+        : errors[key] || "检查失败，请检查配置和内核状态";
       emit(message);
       if (regionRequest)
         send({
@@ -287,6 +347,36 @@ async function run(opts, command, send) {
     send(reply);
   }
 
+  // watch 已持有 running.lock。通过已有输入通道串行生成，避免另起 reinit 抢锁。
+  function bind(msg) {
+    const reply = { type: "route_bind", reqId: msg.reqId };
+    if (busy || closing || paused)
+      return send({ ...reply, error: "请等待检测完成或恢复监测后再绑定。" });
+    if (msg.confirmed !== true || !msg.profileId)
+      return send({ ...reply, error: "未确认绑定，已保留原状。" });
+    try {
+      init(opts, msg.core, msg.group, true, {
+        confirmed: true,
+        profileId: msg.profileId,
+        gpt: msg.gpt !== false,
+      });
+    } catch (e) {
+      const code = e.bindingCode || e.message;
+      return send({
+        ...reply,
+        error:
+          guidance[code]?.[0] ||
+          errors[code] ||
+          "未能生成脚本，请检查目录权限。",
+      });
+    }
+    display = {};
+    refresh = true;
+    backoff = 0;
+    send(reply);
+    tick();
+  }
+
   // 正在探测时先通知 scan 取消；tick 的 finally 负责在清理后退出。
   const shutdown = () => {
     closing = true;
@@ -304,6 +394,7 @@ async function run(opts, command, send) {
       try {
         const msg = JSON.parse(cmd);
         if (msg.cmd === "schedule") handleSchedule(msg);
+        else if (msg.cmd === "route_bind") bind(msg);
         else if (msg.cmd === "gemini_regions") {
           if (busy || paused || closing)
             send({
@@ -386,7 +477,9 @@ async function cli() {
   fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
   process.on("exit", () => fs.rmSync(lock, { force: true }));
   if (command === "init" || command === "reinit") {
-    init(opts, core, group, command === "reinit");
+    init(opts, core, group, command === "reinit", {
+      confirmed: command === "reinit",
+    });
     console.log("已生成 " + path.join(home, "MihomoAIRoute.js"));
     return;
   }

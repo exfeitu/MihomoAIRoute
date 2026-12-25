@@ -60,7 +60,7 @@ class Preview : RouteTray {
         });
         string headline=fail?"请先导入并全局启用生成的覆写，或检查覆写是否已被修改":busy?"全量检测":paused?"已暂停监测":"正在监测 · 下次全量检测 12-26 03:00";
         var state=new {busy,paused,profile=fail?"":"示例订阅",updated=fail?"—":"2026-12-23 16:15:03",
-            gemini=count>0?names[0]:"—",ai=count>0?names[4]:"—",rows=fail?null:rows,history=log,message=headline,done=busy?17:0,total=busy?42:0};
+            gemini=count>0?names[0]:"—",ai=count>0?names[0]:"—",gpt=true,rows=fail?null:rows,history=log,message=headline,done=busy?17:0,total=busy?42:0};
         var js=new JavaScriptSerializer();
         Call("RefreshStatus",js.Deserialize(js.Serialize(state),App.GetNestedType("MonitorUpdate",Flags)));
         Application.DoEvents();
@@ -397,6 +397,12 @@ class Preview : RouteTray {
         Call("SelectPage",true);RenderShot(this,"small-history");
         Call("SelectPage",false);Data(1);Call("FilterBy",3);RenderShot(this,"empty");
         Call("FilterBy",0);Data(0,false,false,true);RenderShot(this,"error");
+        Call("HandleEngineLine","{\"bindingCode\":\"script_mismatch\",\"reason\":\"覆写内容不匹配\",\"nextStep\":\"请先保留原覆写，确认后生成独立脚本。\"}");
+        Application.DoEvents();
+        var waiting=(RouteStatus)App.GetMethod("HandleCommand",Flags).Invoke(this,new object[]{RouteCommand.Status});
+        Require(waiting.bindingCode=="script_mismatch" && waiting.error==null &&
+            Read<Label>("status").Text==waiting.reason && Read<Label>("empty").Text.Contains(waiting.nextStep),"missing binding guidance");
+        RenderShot(this,"binding-waiting");
         ClientSize=Ui.Size(1060,620);Data(42);Read<PaperButton>("records").PerformClick();RenderShot(this,"history");
         var history = Read<RouteGrid>("history");
         Require(history.Visible,"history not visible");
@@ -751,6 +757,9 @@ class Preview : RouteTray {
             using(var form=new Preview())form.Run();
             using(var d=new BindSheet(null)){
                 Open(d);RenderShot(d,"bind");
+                var gpt=d.Controls.OfType<PaperButton>().Single(b=>b.Text=="同时接管 GPT");
+                Require(gpt.Active,"GPT should default on");
+                gpt.PerformClick();Require(!gpt.Active,"GPT opt out");
                 d.AcceptButton.PerformClick();
                 Require(d.Visible && d.DialogResult==DialogResult.None,"invalid input accepted");
                 typeof(Sheet).GetMethod("ProcessCmdKey",Flags).Invoke(d,new object[]{new Message(),Keys.Escape});

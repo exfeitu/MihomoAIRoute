@@ -1,29 +1,19 @@
 // 这个函数有两种用途。inspect 为 true 时只收集节点信息，否则返回分流配置。
 // plan.render 会把整个函数序列化给 Clash Party，保持函数自包含。修改函数体后要验证生成的覆写。
 function main(config, tested = [], inspect = false, scoped = true) {
-  const group = "AI·避开港澳台",
-    googleGroup = "Gemini·自动切换";
-  const legacy = ["AI·非港自动", "AI·自动优选", "OpenAI 排除香港"];
-  const managed = [group, googleGroup, ...legacy];
-  const groups = (config["proxy-groups"] || []).filter(
-    (g) => g && !managed.includes(g.name),
-  );
-  if (
-    !inspect &&
-    scoped &&
-    !tested.some((t) => t.groups.every((k) => groups.some((g) => g.name === k)))
-  )
-    return config;
-  for (const g of groups) {
-    if (Array.isArray(g.proxies))
-      g.proxies = g.proxies.map((n) => (legacy.includes(n) ? group : n));
-  }
+  // 独立命名空间。遇到已有同名组时停止，不能根据名称推断脚本所有权。
+  const group = "AI Route·统一出口";
+  const managed = [group];
+  const groups = config["proxy-groups"] || [];
+  if (!inspect && groups.some((g) => managed.includes(g.name))) return config;
   const groupNames = new Set(groups.map((g) => g.name));
   // 客户端只传入 config。用原始组名和本订阅的节点指纹交叉识别，避免同名串用。
-  function fingerprint(p) {
+  function fingerprint(p, revision = false) {
     let h = 2166136261,
       j = 5381;
-    const s = JSON.stringify([p.name, p.type, p.server, String(p.port)]);
+    const s = JSON.stringify(
+      revision ? p : [p.name, p.type, p.server, String(p.port)],
+    );
     for (let k = 0; k < s.length; k++) {
       h = Math.imul(h ^ s.charCodeAt(k), 16777619);
       j = Math.imul(j, 33) ^ s.charCodeAt(k);
@@ -102,7 +92,8 @@ function main(config, tested = [], inspect = false, scoped = true) {
       !managed.includes(p.name) &&
       !info.test(p.name.normalize("NFKC")),
   );
-  const identities = all.map(fingerprint);
+  // map 的第二个参数是索引，不能让它误作 revision 标志而改变旧版本节点 ID。
+  const identities = all.map((p) => fingerprint(p));
   const matches = tested.filter((t) =>
     t.groups.every((g) => groupNames.has(g)),
   );
@@ -116,42 +107,41 @@ function main(config, tested = [], inspect = false, scoped = true) {
     return all.map((p, i) => ({
       p,
       id: identities[i],
+      stamp: fingerprint(p, true),
       cc: country(p.name),
       task: taskRegion.includes(country(p.name)),
     }));
-  const members = [],
-    eligible = [],
-    unseen = [];
-  let added = 0;
+  if (!matches.length) return config;
+  // 只允许同一次检测的端点与配置。无结果、组名歧义和新增节点均不能猜测可用性。
+  const eligible = new Map();
+  const useGPT = matches.some((record) => record.gpt !== false);
   all.forEach((p, i) => {
-    const cc = country(p.name),
-      id = identities[i];
-    if (!cc || !/^[A-Z]{2}$/.test(cc)) return;
-    if (t && !matchSet.has(id)) {
-      added++;
+    const id = identities[i],
+      cc = country(p.name);
+    if (
+      !t ||
+      !cc ||
+      !matchSet.has(id) ||
+      !t.ai.includes(id) ||
+      !t.stamps ||
+      t.stamps[id] !== fingerprint(p, true)
+    )
       return;
-    }
-    if (matches.length > 1 || (t && !t.ai.includes(id))) return;
-    if (!members.includes(p.name)) members.push(p.name);
-    if (!taskRegion.includes(cc) || noGemini.includes(id)) return;
-    if (t) eligible.push({ id, name: p.name });
-    else unseen.push(p.name);
+    if (
+      taskRegion.includes(cc) &&
+      pageOK.includes(id) &&
+      !noGemini.includes(id)
+    )
+      eligible.set(id, p.name);
   });
   const ordered = [
-    ...new Set(
-      t
-        ? priority
-            .concat(pageOK)
-            .map((id) => eligible.find((p) => p.id === id)?.name)
-            .filter(Boolean)
-        : unseen,
-    ),
+    ...new Set(priority.map((id) => eligible.get(id)).filter(Boolean)),
   ];
   const url = "https://www.gstatic.com/generate_204";
   groups.push(
     ordered.length
       ? {
-          name: googleGroup,
+          name: group,
           type: "fallback",
           proxies: ordered,
           url,
@@ -159,210 +149,77 @@ function main(config, tested = [], inspect = false, scoped = true) {
           lazy: false,
           "expected-status": "204",
         }
-      : { name: googleGroup, type: "select", proxies: ["REJECT"] },
-  );
-  groups.push(
-    members.length
-      ? {
-          name: group,
-          type: "url-test",
-          proxies: members,
-          url,
-          interval: 300,
-          tolerance: 50,
-          lazy: true,
-        }
       : { name: group, type: "select", proxies: ["REJECT"] },
   );
   config["proxy-groups"] = groups;
-  const domains = [
-    // ChatGPT、Codex、Sora
-    "openai.com",
-    "openai.org",
-    "chatgpt.com",
-    "chat.com",
-    "oaistatic.com",
-    "oaiusercontent.com",
-    "sora.com",
-    "chatgpt.livekit.cloud",
-    "openai.com.cdn.cloudflare.net",
-    "openaiapi-site.azureedge.net",
-    "openaicom.imgix.net",
-    "openai-api.arkoselabs.com",
-    "openaicomproductionae4b.blob.core.windows.net",
-    "production-openaicom-storage.azureedge.net",
-    // Claude、Claude Code
-    "anthropic.com",
-    "claude.ai",
-    "claude.com",
-    "claudeusercontent.com",
-    "claude.site",
-    "claudeassets.com",
-    // 其他常用 AI 助手、编辑器与模型 API
-    "copilot.microsoft.com",
-    "copilot.com",
-    "copilot.cloud.microsoft",
-    "githubcopilot.com",
-    "githubcopilotusercontent.com",
-    "copilot-proxy.githubusercontent.com",
-    "sydney.bing.com",
-    "edgeservices.bing.com",
-    "perplexity.ai",
-    "pplx.ai",
-    "grok.com",
-    "x.ai",
-    "poe.com",
-    "mistral.ai",
-    "meta.ai",
-    "cohere.com",
-    "cursor.com",
-    "cursor.sh",
-    "cursorapi.com",
-    "cursor-cdn.com",
-    "windsurf.com",
-    "codeium.com",
-    "codeiumdata.com",
-    "openrouter.ai",
-    "huggingface.co",
-    "hf.co",
-    "groq.com",
-    "replicate.com",
-    "fal.ai",
-    "midjourney.com",
-    "elevenlabs.io",
-    "runwayml.com",
-    "suno.com",
-    "suno.ai",
-    "character.ai",
-    "coze.com",
-    "qwen.ai",
-    "deepseek.com",
-    "kimi.com",
-    "kimi.ai",
-    "moonshot.ai",
-    "z.ai",
-    "minimax.io",
-    "minimax.ai",
-  ];
-  // 保留原有 Google 共用域名分流规则。登录态 Gemini 还会请求 www.google.com / clients6.google.com /
-  // play.google.com / 更多 *.googleapis.com 等未列入白名单的 Google 子域，它们原本落到
-  // 订阅的默认分组，可能导致主页面和登录使用不同出口。
-  const googleBroad = [
-    "google.com",
-    "google.com.hk",
-    "googleapis.com",
-    "googleusercontent.com",
-    "gstatic.com",
-    "google",
-    "goog",
-    "ggpht.com",
-    "gvt1.com",
-    "gvt2.com",
-    "gvt3.com",
-    "withgoogle.com",
-    "google.dev",
-  ];
-  const googleDomains = [
-    // Gemini、AI Studio、NotebookLM、Google AI 开发工具。Google 共用登录也走该组。
-    "accounts.google.com",
+  // 只匹配专用主机。共享 Google 登录、静态资源和开发接口必须同时匹配应用。
+  // 不用 google.com / googleapis.com 后缀，也不使用关键词兜底。
+  const first = [];
+  const rules = config.rules || [];
+  const exact = (host, dest) => first.push("DOMAIN," + host + "," + dest);
+  for (const host of [
     "gemini.google.com",
     "gemini.google",
-    "bard.google.com",
-    "bard.google",
-    "aistudio.google.com",
-    "makersuite.google.com",
-    "ai.google.dev",
-    "ai.studio",
-    "aistudiocdn.com",
-    "ai.google",
-    "labs.google",
-    "generativelanguage.googleapis.com",
-    "generativeai.google",
-    "aiplatform.googleapis.com",
-    "notebooklm.google.com",
-    "notebooklm.google",
-    "notebook.google",
-    "jules.google.com",
-    "jules.google",
-    "deepmind.com",
-    "deepmind.google",
-    "antigravity.google",
-    "antigravity.googleapis.com",
-    "alkalimakersuite-pa.clients6.google.com",
-    "alkalimakersuiteapplets.pa.clients6.google.com",
-    "alkalicore-pa.clients6.google.com",
-    "webchannel-alkalimakersuite-pa.clients6.google.com",
-    "proactivebackend-pa.googleapis.com",
-    "robinfrontend-pa.googleapis.com",
-    "geller-pa.googleapis.com",
-    "aisandbox-pa.googleapis.com",
-    "aida.googleapis.com",
-    "cloudcode-pa.googleapis.com",
-    "cloudaicompanion.googleapis.com",
-    "daily-cloudcode-pa.googleapis.com",
-    "notebooklm-pa.googleapis.com",
     "gemini.gstatic.com",
     "geminiweb-pa.clients6.google.com",
     "geminiweb-pa.googleapis.com",
-    "signaler-pa.clients6.google.com",
-    "waa-pa.clients6.google.com",
-    "ogads-pa.clients6.google.com",
-    "ogs.google.com",
-    "ssl.gstatic.com",
-    "www.gstatic.com",
-    "lh3.googleusercontent.com",
-    "aicode.googleapis.com",
-    "jetski-webchannel.googleapis.com",
-  ];
-  const first = (ordered.length ? googleBroad : [])
-    .map((d) => "DOMAIN-SUFFIX," + d + "," + googleGroup)
-    .concat(googleDomains.map((d) => "DOMAIN-SUFFIX," + d + "," + googleGroup))
-    .concat(domains.map((d) => "DOMAIN-SUFFIX," + d + "," + group));
-  for (const k of [
-    "aistudio",
-    "makersuite",
-    "generativelanguage",
-    "-aiplatform.googleapis.com",
-  ]) {
-    first.push("DOMAIN-KEYWORD," + k + "," + googleGroup);
-  }
-  for (const k of ["openai", "chatgpt"]) {
-    first.push("DOMAIN-KEYWORD," + k + "," + group);
-  }
-  // Antigravity 与自带语言服务访问 Google 共用接口时也使用 Gemini 出口。
-  // 先按域名缩小范围，避免匹配本地端口、开发服务器和其他应用的 Google 请求。
-  const googleHosts = [
-    "googleapis.com",
-    "google.com",
-    "googleusercontent.com",
-    "gstatic.com",
+    "generativelanguage.googleapis.com",
     "antigravity.google",
-    "firebaseio.com",
+    "antigravity.google.com",
+    "antigravity.googleapis.com",
+  ])
+    exact(host, group);
+  const apps = [
+    "(PROCESS-NAME,Antigravity.exe)",
+    "(PROCESS-PATH-REGEX,(?i)^.*[\\\\/]antigravity[\\\\/].*[\\\\/]language_server(?:_windows_(?:x64|arm64))?[.]exe$)",
+    "(PROCESS-NAME,Gemini.exe)",
   ];
-  const hostMatch = googleHosts
-    .map((d) => "(DOMAIN-SUFFIX," + d + ")")
-    .join(",");
-  const appMatch =
-    "(PROCESS-NAME,Antigravity.exe),(PROCESS-PATH-REGEX,(?i).*antigravity.*language_server[.]exe$)";
-  first.push(
-    "AND,((OR,(" + hostMatch + ")),(OR,(" + appMatch + ")))," + googleGroup,
-  );
-  // 精确匹配生成过的规则，保留其他自定义规则，旧组引用迁移到可用组。
-  const owned = new Set(
-    first.concat(
-      googleBroad.map((d) => "DOMAIN-SUFFIX," + d + "," + googleGroup),
-    ),
-  );
-  const rest = (config.rules || [])
-    .map((r) => {
-      if (typeof r !== "string") return r;
-      const fields = r.split(","),
-        i = fields.length - (fields.at(-1) === "no-resolve" ? 2 : 1);
-      if (legacy.includes(fields[i])) fields[i] = group;
-      return fields.join(",");
-    })
-    .filter((r) => !owned.has(r));
-  config.rules = first.concat(rest);
+  for (const host of [
+    "accounts.google.com",
+    "oauth2.googleapis.com",
+    "www.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "daily-cloudcode-pa.googleapis.com",
+    "cloudaicompanion.googleapis.com",
+    "aicode.googleapis.com",
+    "www.gstatic.com",
+    "aisandbox-pa.googleapis.com",
+    "jetski-webchannel.googleapis.com",
+  ]) {
+    // 显式直连和拒绝是共享服务的边界，保留订阅设置。
+    if (
+      rules.some((rule) => {
+        const [kind, value, target] = String(rule).split(",");
+        return (
+          (target === "DIRECT" || target === "REJECT") &&
+          ((kind === "DOMAIN" && value === host) ||
+            (kind === "DOMAIN-SUFFIX" &&
+              (value === host || host.endsWith("." + value))))
+        );
+      })
+    )
+      continue;
+    first.push(
+      "AND,((DOMAIN," + host + "),(OR,(" + apps.join(",") + ")))," + group,
+    );
+  }
+  if (useGPT) {
+    // 与 Gemini、Antigravity 引用同一实例，避免两个健康检查各自选择不同出口。
+    for (const host of ["chatgpt.com", "oaistatic.com", "oaiusercontent.com"])
+      first.push("DOMAIN-SUFFIX," + host + "," + group);
+    for (const host of [
+      "openai.com",
+      "www.openai.com",
+      "chatgpt.livekit.cloud",
+      "chat.openai.com",
+      "api.openai.com",
+      "auth.openai.com",
+      "auth0.openai.com",
+      "platform.openai.com",
+    ])
+      exact(host, group);
+  }
+  config.rules = first.concat(rules);
   return config;
 }
 

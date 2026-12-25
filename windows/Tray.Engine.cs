@@ -25,6 +25,8 @@ partial class RouteTray {
     }
     class MonitorUpdate {
         public string message, profile, updated, gemini, ai;
+        public string bindingCode, reason, nextStep;
+        public bool gpt;
         public string[] geminiRegions;
         public bool busy, paused;
         public int done, total;
@@ -62,16 +64,14 @@ partial class RouteTray {
         return psi;
     }
 
-    bool Setup() {
-        OpenPanel();
-        using (var setup = new BindSheet(Info)) if (setup.ShowDialog(this) != DialogResult.OK) return false;
-        using (var note = Sheet.Note("导入全局覆写", "在 Clash Party 中导入本地文件 MihomoAIRoute.js。\r\n启用全局覆写并重新应用配置，监测将自动开始。", "打开目录", true)) {
+    void ImportGuide() {
+        using (var note = Sheet.Note("已生成脚本，等待验证", "在 Clash Party 中单独导入 MihomoAIRoute.js，启用全局并最后执行。重新应用后，回到面板检查绑定。请保留自己的覆写。", "打开目录", true)) {
             if (note.ShowDialog(this) == DialogResult.OK) Process.Start("explorer.exe", "\"" + Home + "\"");
         }
-        return true;
     }
 
     class AutoDetectPayload {
+        public bool conflict;
         public string profileName, suggestedGroup;
         public string[] groups;
     }
@@ -85,7 +85,7 @@ partial class RouteTray {
                 string output = proc.StandardOutput.ReadToEnd(); proc.WaitForExit();
                 if (proc.ExitCode != 0 || string.IsNullOrEmpty(output)) return false;
                 var res = json.Deserialize<AutoDetectPayload>(output);
-                if (res == null || string.IsNullOrEmpty(res.suggestedGroup)) return false;
+                if (res == null || res.conflict || string.IsNullOrEmpty(res.suggestedGroup)) return false;
                 // Only auto-bind silently when unambiguously matched (group == profileName or single group)
                 bool unambiguous = (!string.IsNullOrEmpty(res.profileName) && res.suggestedGroup == res.profileName) ||
                     (res.groups != null && res.groups.Length == 1);
@@ -101,12 +101,8 @@ partial class RouteTray {
     void StartEngine() {
         try {
             Directory.CreateDirectory(Home);
-            if (!File.Exists(Path.Combine(Home, "state.json"))) {
-                if (!TryAutoBind() && !silentStart) {
-                    // Only ask user when auto-detection finds multiple or zero candidates
-                    Setup();
-                }
-            }
+            bool first = !File.Exists(Path.Combine(Home, "state.json"));
+            bool generated = first && TryAutoBind();
             child = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
             child.OutputDataReceived += (s, e) => {
                 if (e.Data == null || IsDisposed) return;
@@ -123,6 +119,10 @@ partial class RouteTray {
             getSettings["cmd"] = "meter_settings_get";
             getSettings["reqId"] = nextReqId++;
             SendJson(getSettings);
+            if (first && !silentStart) {
+                if (generated) ImportGuide();
+                else Rebind();
+            }
         } catch {
             child = null;
             Stopped("启动失败，请检查程序目录中的 node.exe 和 engine.cjs。");
@@ -134,7 +134,8 @@ partial class RouteTray {
     void HandleEngineLine(string line) {
         try {
             if (line.IndexOf("\"type\":\"schedule\"", StringComparison.Ordinal) >= 0 ||
-                line.IndexOf("\"type\":\"gemini_regions\"", StringComparison.Ordinal) >= 0) {
+                line.IndexOf("\"type\":\"gemini_regions\"", StringComparison.Ordinal) >= 0 ||
+                line.IndexOf("\"type\":\"route_bind\"", StringComparison.Ordinal) >= 0) {
                 var reply = json.Deserialize<SettingsReply>(line);
                 BeginInvoke((Action)(() => {
                     TaskCompletionSource<SettingsReply> pending;
@@ -208,6 +209,10 @@ partial class RouteTray {
     // 地区顺序可能涉及内核校验与重载，比普通计划保存耗时更长。
     Task<SettingsReply> SaveRegions(string[] regions) {
         return RequestSettings(id => new { cmd = "gemini_regions", reqId = id, regions }, 60000);
+    }
+
+    Task<SettingsReply> BindRoute(string core, string group, string profileId, bool gpt) {
+        return RequestSettings(id => new { cmd = "route_bind", reqId = id, core, group, profileId, gpt, confirmed = true }, 15000);
     }
 
     // 每个请求只接受同一 reqId 的回复。界面超时不代表后台一定没有保存。

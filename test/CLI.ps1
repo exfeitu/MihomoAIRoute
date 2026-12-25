@@ -10,9 +10,10 @@ Copy-Item -LiteralPath 'dist\MihomoAIRoute.exe','dist\airoute.exe','dist\node.ex
 const fs = require('fs');
 const lock = 'data/running.lock';
 fs.writeFileSync(lock, String(process.pid));
-let paused = false, meter = 'running';
+let paused = false, meter = 'running', waiting = true;
 function emit() {
-  console.log(JSON.stringify({ paused, rows: [], busy: false, message: "ready" }));
+  console.log(JSON.stringify(waiting ? {paused,busy:false,bindingCode:"script_mismatch",reason:"Mismatch",nextStep:"Review override"} :
+    { paused, rows: [], busy: false, message: "ready", bindingCode:"verified" }));
   console.log(JSON.stringify({ type: "meter_status", status: meter, paused: meter === "paused" }));
 }
 emit();
@@ -25,7 +26,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", cmd => 
     }, 200);
     return;
   }
-  if (cmd === 'pause' || cmd === 'resume') paused = cmd === 'pause';
+  if (cmd === 'pause' || cmd === 'resume') { paused = cmd === 'pause'; waiting=false; }
   if (cmd === 'meter_pause' || cmd === 'meter_resume') meter = cmd === 'meter_pause' ? 'paused' : 'running';
   emit();
 });
@@ -43,6 +44,8 @@ try {
     if ($LASTEXITCODE -ne 2) {throw 'Invalid command accepted'}
     $first = Invoke-RouteCommand start
     if (!$first.workerPid -or $first.visible -or $first.meter -ne 'running') {throw 'Expected a hidden tray and running worker'}
+    if ($first.state -ne 'waiting' -or $first.bindingCode -ne 'script_mismatch' -or $first.reason -ne 'Mismatch' -or $first.nextStep -ne 'Review override' -or $first.error) {throw 'Waiting diagnostic lost'}
+    if ((& $cli status | Out-String) -notmatch 'Review override') {throw 'Missing text diagnostic'}
     if ((Invoke-RouteCommand start).pid -ne $first.pid) {throw 'Duplicate startup'}
     foreach ($cmd in 'pause','meter-pause','resume','meter-resume') {
         $null = Invoke-RouteCommand $cmd
@@ -52,6 +55,7 @@ try {
             if (($state.meter -eq 'paused') -ne ($cmd -eq 'meter-pause')) {throw "Wrong meter state after $cmd"}
         } elseif ($state.paused -ne ($cmd -eq 'pause')) {throw "Wrong monitor state after $cmd"}
     }
+    if ((Invoke-RouteCommand status).bindingCode -ne 'verified') {throw 'Verified status lost'}
     $next = Invoke-RouteCommand restart
     if (!$next.workerPid -or $next.pid -eq $first.pid -or $next.visible) {throw 'Restart failed'}
     if ((Invoke-RouteCommand stop).state -ne 'stopped' -or (Test-Path "$folder\data\running.lock")) {throw 'Incomplete shutdown'}

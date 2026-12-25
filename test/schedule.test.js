@@ -118,6 +118,7 @@ test("watch skips idle snapshots and responds immediately to IPC edits without r
     return { start() {} };
   });
   t.mock.method(party, "controller", () => async () => ({ proxies: {} }));
+  t.mock.method(party, "verify", async () => ({}));
   const snapshot = t.mock.method(party, "snapshot", () => ({ rows }));
   t.mock.method(party, "commit", async () => {});
   t.mock.method(require("../src/probe"), "scan", async (opts, batch) => {
