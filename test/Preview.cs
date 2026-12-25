@@ -553,7 +553,7 @@ class Preview : RouteTray {
             else if(action=="save")rules[key]=rule;
             return System.Threading.Tasks.Task.FromResult(reply);
         };
-        using(var d=Sheet.Settings(output,@"Software\Example\Missing",send,()=>{})){
+        using(var d=Sheet.Settings(output,@"Software\Example\Missing",send,()=>{},()=>{})){
             Open(d);RenderShot(d,"settings");
             Require(d.Controls.OfType<PaperButton>().Count(b=>b.Enabled&&b.Text.StartsWith("每天 "))==3,"plan buttons");
         }
@@ -598,6 +598,13 @@ class Preview : RouteTray {
                 Require(!d.Visible,"escape did not close the window");
             }
             CheckSchedule();
+            using(var d=new UpdateWindow(output)){
+                d.Offer(new Version(0,5,0),new Version(0,6,0));
+                Open(d);RenderShot(d,"update");
+                Require(d.AcceptButton!=null && d.Controls.OfType<PaperButton>().Any(b=>b.Text=="一键更新"),"missing update button");
+                d.Offer(new Version(0,6,0),new Version(0,6,0));
+                Require(d.Controls.OfType<PaperButton>().Any(b=>b.Text=="完成"),"same version offered");
+            }
             using(var d=Sheet.Note("导入全局覆写","在 Clash Party 中导入本地文件 MihomoAIRoute.js。\r\n启用全局覆写并重新应用配置，监测将自动开始。","打开目录",true)){Open(d);RenderShot(d,"note");}
             using(var d=Sheet.Details("🇯🇵日本 · 东京 01","JP","入选","1","85 ms","2080 ms","1860 / 1982 / 2150 ms","三轮通过")){Open(d);RenderShot(d,"details");}
             var settings=new MeterSettings();

@@ -60,6 +60,7 @@ jobs:
       - run: npm run test:ui
       - run: npm run build
       - run: powershell.exe -NoProfile -File test/CLI.ps1
+      - run: powershell.exe -NoProfile -File test/Update.ps1
 
       - name: Package Windows x64
         run: |
@@ -75,7 +76,12 @@ jobs:
           New-Item -ItemType Directory -Path release | Out-Null
           Compress-Archive -LiteralPath $files -DestinationPath "release/$zip"
           $hash = (Get-FileHash "release/$zip" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $zip" | Set-Content release/SHA256SUMS.txt -Encoding ascii
+          foreach ($exe in 'airoute.exe','MihomoUpdate.exe') {
+            if ((Get-Item "dist/$exe").VersionInfo.ProductVersion -ne $env:APP_VERSION) { throw "Version mismatch for $exe" }
+          }
+          Copy-Item dist/MihomoUpdate.exe release/MihomoUpdate.exe
+          $helperHash = (Get-FileHash release/MihomoUpdate.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zip", "$helperHash  MihomoUpdate.exe" | Set-Content release/SHA256SUMS.txt -Encoding ascii
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -101,7 +107,7 @@ jobs:
       - name: Verify archive and checksum
         run: |
           zip="MihomoAIRoute-$TAG-win-x64.zip"
-          test "$(tr -d '\r' < SHA256SUMS.txt)" = "$(sha256sum "$zip")"
+          tr -d '\r' < SHA256SUMS.txt | sha256sum --check --strict
           unzip -t "$zip"
 
       - name: Publish GitHub Release
@@ -112,8 +118,8 @@ jobs:
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$BUILD_COMMIT"
           zip="MihomoAIRoute-$TAG-win-x64.zip"
-          gh release create "$TAG" "$zip" SHA256SUMS.txt \
+          gh release create "$TAG" "$zip" MihomoUpdate.exe SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Mihomo AI Route $TAG · Windows x64" \
             --generate-notes \
-            --notes "下载 $zip，完整解压后运行 MihomoAIRoute.exe。程序未签名。压缩包包含 Node.js 运行时，不包含 Mihomo 或订阅配置。可用 SHA256SUMS.txt 校验下载文件。"
+            --notes "首次安装请完整解压 $zip，运行 MihomoAIRoute.exe。v0.5.0 用户可单独下载 MihomoUpdate.exe，放在原 MihomoAIRoute.exe 旁运行并点击「一键更新」。v0.6.0 起可在托盘或监测设置中检查更新。程序未签名，校验值见 SHA256SUMS.txt。"

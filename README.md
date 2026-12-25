@@ -17,6 +17,15 @@ Windows 托盘应用，集成了 **Clash Party AI 自动分流检测** 与 **本
 
 首次生成的文件用于绑定。后续以 Clash Party 管理的覆写为准，不要反复导入初始文件。绑定失败时先检查客户端是否修改了脚本内容、是否已全局启用、当前订阅与策略组名是否匹配。
 
+## 一键更新
+
+- **v0.6.0 起**，右键托盘猫图标，选择「检查更新」，或打开「监测设置」底部的「检查更新」。发现正式版后点击「一键更新」，工具会下载、校验并安装。运行中的程序会安全退出并重启，原本关闭的程序保持关闭。
+- **v0.5.0 首次升级**，从 [最新正式版](https://github.com/exfeitu/MihomoAIRoute/releases/latest) 单独下载 [MihomoUpdate.exe](https://github.com/exfeitu/MihomoAIRoute/releases/latest/download/MihomoUpdate.exe)，放到原来的 MihomoAIRoute.exe 和 airoute.exe 旁边，双击后选择「一键更新」。更早的版本如果没有 airoute.exe，请先退出旧版，将新版 ZIP 完整解压到原目录并保留 data。
+- 只在你主动检查时访问该仓库的 GitHub Releases，不需要登录 GitHub。仅安装版本号更高的正式版，跳过预发布。检测任务进行中请稍后再试。请使用当前用户有写入权限的目录。
+- 安装前核对 SHA-256、压缩包文件清单及程序版本。程序未签名，同一发布页的校验文件可检查下载是否损坏。只从本仓库下载升级工具，使用前可对照 SHA256SUMS.txt 核对文件。
+- 更新仅替换程序和文档，保留 data 下的订阅绑定、监测计划、流量账本及个人设置，不操作 Clash Party。原程序文件保存在 updates 下的 backup- 目录。安装失败会尝试恢复，如需手工恢复，先退出程序，再将对应备份目录里的文件复制回安装目录。
+- 独立升级工具也可通过命令行调用。`--check` 只查版本，`--install` 安装最新正式版。自动化调用请等待进程退出并重定向标准输出获取 JSON，退出码 0 表示成功。
+
 ## 命令行管理
 
 在安装目录打开 PowerShell，运行 `.\airoute.exe --help`。命令只操作同一安装目录、同一 Windows 会话中的 Mihomo AI Route。无需管理员权限，也不会退出 Clash Party。
@@ -131,13 +140,14 @@ npm ci --ignore-scripts
 npm test
 npm run test:ui
 npm run build
+powershell.exe -NoProfile -File test/Update.ps1
 # 先退出本机实例，然后使用模拟后台验证命令行
 powershell.exe -NoProfile -File test/CLI.ps1
 ```
 
 单元和集成测试使用虚构配置及模拟控制接口，不访问真实代理。界面测试需要 Windows 桌面会话，使用虚构数据检查视口、筛选、键盘操作及刷新位置，将截图保存到 `build/ui/`。
 
-界面沿用 WinForms。所有自有窗口共用 `windows/Theme.cs` 的暖白底色、陶土强调色和细分隔线。程序按 Windows 系统 DPI 渲染。产品名使用 Georgia，中文界面使用微软雅黑，数字列使用 Segoe UI。节点名前的国旗使用内嵌的 [flag-icons](https://github.com/lipis/flag-icons) 图标，缺少图标时显示地区代码。图标由构建脚本在本地生成，运行时无需联网下载。两个出口始终并排显示，状态同时提供文字和颜色提示。
+界面沿用 WinForms。所有自有窗口共用 `windows/Theme.cs` 的暖白底色、陶土强调色和细分隔线。程序按 Windows 系统 DPI 渲染。产品名使用 Segoe UI Semibold，中文界面使用微软雅黑，数字列使用 Segoe UI。节点名前的国旗使用内嵌的 [flag-icons](https://github.com/lipis/flag-icons) 图标，缺少图标时显示地区代码。图标由构建脚本在本地生成，运行时无需联网下载。两个出口始终并排显示，状态同时提供文字和颜色提示。
 
 托盘前端通过标准输入输出与本地检测进程通信，不额外暴露管理端口。退出托盘后可使用 `node src/engine.js check` 查看状态，`top` 或 `full` 会执行真实检测并提交通过校验的结果。请勿公开命令输出中的节点名称。
 
@@ -152,7 +162,7 @@ git push origin v0.3.0
 
 仅新推送的 `v主版本.次版本.修订号` 标签触发发布。每段取值为 0 到 65534，不加前导零。工作流在临时工作区用标签设置程序版本，无需手改 `package.json`。普通分支推送不会发布。
 
-GitHub Actions 在 Windows 上运行自动化测试、界面检查和构建。校验通过后，工作流创建 GitHub Release，附上 Windows x64 便携包、`SHA256SUMS.txt` 和自动生成的更新说明。失败时可在 **Actions → Windows Release** 查看日志。
+GitHub Actions 在 Windows 上运行自动化测试、界面检查和构建。校验通过后，工作流创建 GitHub Release，附上 Windows x64 便携包、独立升级工具 MihomoUpdate.exe、`SHA256SUMS.txt` 和自动生成的更新说明。失败时可在 **Actions → Windows Release** 查看日志。
 
 只想试打包时，在 **Actions → Windows Release → Run workflow** 填写模拟版本号。手动运行只生成保留 7 天的 `windows-x64` 构建产物，不创建标签或 Release。
 

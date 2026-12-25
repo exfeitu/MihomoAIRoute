@@ -165,6 +165,7 @@ class RouteTray : Form {
         trayPause = Theme.Item(tray, "暂停监测", TogglePause);
         Theme.Item(tray, "监测设置", () => { OpenPanel(); Settings(); });
         tray.Items.Add(new ToolStripSeparator());
+        Theme.Item(tray, "检查更新", () => UpdateLauncher.Open(this));
         Theme.Item(tray, "退出", Quit);
         trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = false;
 
@@ -324,7 +325,7 @@ class RouteTray : Form {
         } finally { scheduleRequests.Remove(id); }
     }
 
-    void Settings() { using (var dialog = Sheet.Settings(Home, RunKey, RequestSchedule, Rebind)) dialog.ShowDialog(this); }
+    void Settings() { using (var dialog = Sheet.Settings(Home, RunKey, RequestSchedule, Rebind, () => UpdateLauncher.Open(this))) dialog.ShowDialog(this); }
     void Rebind() {
         using (var setup = new BindSheet(Info, true)) {
             if (setup.ShowDialog(this) == DialogResult.OK) {

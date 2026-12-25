@@ -83,8 +83,8 @@ internal class Sheet : Form {
         box.LostFocus += (s, e) => panel.Invalidate();
     }
 
-    internal static Sheet Settings(string dataPath,string keyPath,ScheduleRequest request,Action onRebind=null){
-        var form=new Sheet("监测设置",onRebind!=null?468:418,"完成",false);
+    internal static Sheet Settings(string dataPath,string keyPath,ScheduleRequest request,Action onRebind=null,Action onUpdate=null){
+        var form=new Sheet("监测设置",onUpdate!=null?518:onRebind!=null?468:418,"完成",false);
         var keys=new[]{"check","top","full"};
         var titles=new[]{"检查订阅变化","复测优先节点","全量检测"};
         var edits=new PaperButton[3];
@@ -168,6 +168,13 @@ internal class Sheet : Form {
                 onRebind();
             });
             rebind.Place(26,340,428,40);
+        }
+        if(onUpdate!=null){
+            var update=new PaperButton(form,"检查更新    ·    v"+Application.ProductVersion,"row","scan",()=>{
+                form.Close();
+                onUpdate();
+            });
+            update.Place(26,390,428,40);
         }
         return form;
     }

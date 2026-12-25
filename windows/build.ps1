@@ -32,9 +32,11 @@ $metadata = Join-Path $dist 'Version.cs'
 [assembly: System.Reflection.AssemblyInformationalVersion("$appVersion")]
 "@ | Set-Content -LiteralPath $metadata -Encoding UTF8
 try {
+    & $compiler /nologo /target:winexe /platform:x64 /win32manifest:windows\app.manifest /codepage:65001 /optimize+ /nowarn:0649 /win32icon:build\tray.ico /resource:build\tray.ico,tray.ico /out:dist\MihomoUpdate.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll,System.IO.Compression.dll .\windows\Theme.cs .\windows\Ui.cs .\windows\FlagIcon.cs .\windows\ControlPipe.cs .\windows\update\*.cs $metadata
+    if ($LASTEXITCODE) {throw 'Updater compilation failed'}
     & $compiler /nologo /target:exe /platform:x64 /codepage:65001 /optimize+ /nowarn:0649 /out:dist\airoute.exe /reference:System.Web.Extensions.dll .\windows\ControlPipe.cs .\windows\cli\Airoute.cs $metadata
     if ($LASTEXITCODE) {throw 'CLI compilation failed'}
-    & $compiler /nologo '@build/assets.rsp' /target:winexe /platform:x64 /win32manifest:windows\app.manifest /codepage:65001 /optimize+ /nowarn:0649 /win32icon:build\tray.ico /out:dist\MihomoAIRoute.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll .\windows\*.cs $metadata
+    & $compiler /nologo '@build/assets.rsp' /resource:dist\MihomoUpdate.exe,MihomoUpdate.exe /target:winexe /platform:x64 /win32manifest:windows\app.manifest /codepage:65001 /optimize+ /nowarn:0649 /win32icon:build\tray.ico /out:dist\MihomoAIRoute.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll .\windows\*.cs $metadata
 } finally {
     Remove-Item -LiteralPath $metadata
 }
