@@ -61,11 +61,14 @@ function merge(rows, state, job, updates, now = Date.now()) {
   if (results.some((x) => !x)) throw Error("partial");
   const ids = (list) => list.map((x) => x.id);
   const ai = ids(results.filter((x) => x.ai));
-  // 普通 AI 记录通过基础检查的候选；Gemini 还要有完整三轮成绩，分数越小越优先。
+  // Gemini 只对通过三轮检测的候选按实测出口分组，组内仍按分数排序。
   const priority = ids(
     results
       .filter((x) => x.ai && x.score && x.rounds.length === 3)
-      .sort((x, y) => x.score - y.score),
+      .sort(
+        (x, y) =>
+          Number(y.loc === "US") - Number(x.loc === "US") || x.score - y.score,
+      ),
   );
   const record = {
     groups: state.groups,

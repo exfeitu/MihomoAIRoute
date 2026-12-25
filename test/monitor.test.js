@@ -142,6 +142,45 @@ test("new nodes, removal, priority and full scans are independently selected", (
     /offline/,
   );
 });
+test("Gemini prefers tested US exits and falls back without reordering other AI", () => {
+  const cfg = fixture(["JP-1", "US-1", "SG-1", "US-2", "US-3"]);
+  const rows = inventory(cfg);
+  const results = rows.map((r, i) => ({
+    ...ok(r, [40, 300, 30, 200, 10][i]),
+    loc: r.cc,
+  }));
+  results[4].rounds.pop();
+  const first = merge(rows, seed, { rows, kind: "full" }, results);
+  const groups = proposed(cfg, first)["proxy-groups"];
+  assert.equal(groups.at(-2).type, "fallback");
+  assert.equal(groups.at(-1).type, "url-test");
+  assert.deepEqual(groups.at(-2).proxies, ["US-2", "US-1", "SG-1", "JP-1"]);
+  assert.deepEqual(groups.at(-1).proxies, rows.map((r) => r.p.name));
+  // 只复测一条美国线路时，其他节点保留历史成绩并一起参与排序。
+  const retest = merge(
+    rows,
+    first,
+    { rows: [rows[1]], kind: "delta" },
+    [{ ...results[1], score: 100, rounds: [100, 100, 100] }],
+  );
+  assert.deepEqual(proposed(cfg, retest)["proxy-groups"].at(-2).proxies, [
+    "US-1",
+    "US-2",
+    "SG-1",
+    "JP-1",
+  ]);
+  const failed = rows.filter((r) => r.cc === "US");
+  const next = merge(
+    rows,
+    first,
+    { rows: failed, kind: "delta" },
+    failed.map((r) => ({ id: r.id, loc: r.cc, ai: false })),
+  );
+  assert.deepEqual(proposed(cfg, next)["proxy-groups"].at(-2).proxies, [
+    "SG-1",
+    "JP-1",
+  ]);
+});
 test("no AI requests before matching geography", async () => {
   for (const cc of ["JP", ""]) {
     const requests = [];
