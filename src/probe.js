@@ -24,6 +24,7 @@ async function freePort(used) {
     }
   }
 }
+// 每个待测节点使用一个只监听本机的临时端口。请求从各自端口发出，不改用户正在使用的出口。
 function isolatedConfig(lines) {
   return {
     mode: "rule",
@@ -239,6 +240,7 @@ function classify(k, code, url, body, ms) {
     reason: "应用页异常",
   };
 }
+// 一次测一个节点。提前返回时保留已获得的信息，例如登录页失败不一定取消普通 AI 资格。
 async function measure(r, request) {
   const record = {
     id: r.id,
@@ -296,6 +298,8 @@ async function measure(r, request) {
     record.rounds.push(app.ms + login.ms + asset.ms);
     if (round < 2) await sleep(550);
   }
+  // 每轮耗时是应用页、登录入口、静态资源三次请求之和。平均值和最慢一轮各占一半，
+  // 让偶尔严重卡顿的线路也付出代价。界面“延迟”列则是首轮单独的静态资源延迟。
   record.score = Math.round(
     (record.rounds.reduce((x, y) => x + y) / 3 + Math.max(...record.rounds)) /
       2,
@@ -303,6 +307,7 @@ async function measure(r, request) {
   record.reason = "三轮通过";
   return record;
 }
+// 三个 worker 共享队列。取消时不再取新节点，等手上的请求结束后整批作废。
 async function scan(opts, rows, progress = () => {}, cancel = () => false) {
   return isolated(opts, rows, async (lines, request) => {
     const queue = lines.slice(),

@@ -1,3 +1,4 @@
+// Node 后台入口。第一次阅读建议先看文件底部的 cli，再回到 run 和 tick。
 const fs = require("node:fs"),
   path = require("node:path");
 const readline = require("node:readline");
@@ -14,7 +15,7 @@ const {
 } = require("./party");
 const { scan } = require("./probe");
 const { ScheduleBook, keys } = require("./schedule");
-const { TrafficMeter } = require("./meter");
+const { connectMeter } = require("./meter_ipc");
 const errors = {
   inactive: "未选中绑定订阅，监测暂停",
   unbound: "请先导入并全局启用生成的覆写，或检查覆写是否已被修改",
@@ -38,6 +39,7 @@ const errors = {
 };
 const localTime = (stamp) =>
   stamp ? new Date(stamp).toLocaleString("sv-SE") : "—";
+// 展示顺位来自已保存的候选序列，界面排序不会反过来修改分流策略。
 function view(state, rows) {
   const data = new Map((state.results || []).map((x) => [x.id, x]));
   const record = state.records.find(
@@ -70,6 +72,8 @@ function view(state, rows) {
       ),
   };
 }
+// watch 驻留并接收托盘指令，其他运行命令只调用一次 tick。
+// send 由入口传入，测试可在内存中收集消息，无需启动 Windows 窗口。
 async function run(opts, command, send) {
   let busy = false,
     closing = false,
@@ -88,12 +92,13 @@ async function run(opts, command, send) {
     const label = { full: "全量检测", top: "优先复测", check: "订阅检查" };
     return "正在监测 · 下次" + label[task] + " " + localTime(time).slice(5, 16);
   };
+  // 只保留一个唤醒计时器。refresh 表示要重新读状态，backoff 是最早允许重试的时间。
   function arm() {
     clearTimeout(timer);
     if (!book || closing || paused || busy) return;
     const at = Math.max(backoff, refresh ? 0 : book.next());
     if (Number.isFinite(at)) {
-      // Wake after sleep/clock changes without opening the subscription on idle ticks.
+      // 最多等一分钟就重新看时钟，应对休眠或校时；tick 会先判断是否真的到期。
       timer = setTimeout(
         () => tick(),
         Math.max(0, Math.min(at - Date.now(), 60000)),
@@ -102,6 +107,7 @@ async function run(opts, command, send) {
   }
   const emit = (message, extra = {}) =>
     send({ ...display, busy, paused, message, ...extra });
+  // 检测主线：读取快照 → 选节点 → 隔离探测 → 合并结果 → 核验并提交。
   async function tick(manual = "") {
     if (busy || closing || (paused && !manual)) return;
     if (
@@ -126,8 +132,11 @@ async function run(opts, command, send) {
         gemini: current("Gemini·自动切换"),
         ai: current("AI·避开港澳台"),
       };
-      let task =
-        manual === "check" ? null : manual === "delta" ? "check" : manual;
+      // 兼容两种入口：命令行 check 只读状态，界面“检查订阅变化”传 delta，
+      // 交给 jobs 时才叫 check。自动计划在绑定验证成功后才消费到期时间。
+      let task = manual;
+      if (manual === "check") task = null;
+      else if (manual === "delta") task = "check";
       if (!manual && book) {
         task = book.take();
         if (refresh && !state.full && book.rules.full.mode !== "off")
@@ -162,6 +171,7 @@ async function run(opts, command, send) {
               (done, total) => emit(label, { done, total }),
               () => closing || paused,
             );
+      // 暂停可能发生在最后一个请求等待期间，合并前还要再确认一次。
       if (closing || paused) throw Error("cancelled");
       const next = merge(snap.rows, state, job, results);
       const entry = {
@@ -187,7 +197,7 @@ async function run(opts, command, send) {
       const key = e.message;
       if (["inactive", "unbound", "setup", "sync", "pipe"].includes(key))
         display = {};
-      // Retry unavailable prerequisites. A completed attempt already consumed its slot.
+      // 前置条件未满足时稍后重试；已经领取的任务不会因探测失败反复消耗流量。
       backoff =
         refresh || (book && book.next() <= Date.now()) ? Date.now() + 60000 : 0;
       emit(errors[key] || "检查失败，请检查配置和内核状态");
@@ -206,40 +216,37 @@ async function run(opts, command, send) {
       fs.existsSync(opts.db) && json(opts.db).full,
     );
   } catch {
-    // Never overwrite unreadable preferences or run automatic probes on guessed settings.
+    // 读不到用户计划时保留原文件，只查状态，不能擅自套用默认频率。
     send({ message: idle() });
   }
 
-  // Port-to-process resolver via parent WinForms host over stdio IPC
-  let nextPortReq = 1;
-  const portWaiters = new Map();
-  const resolvePorts = (payload) =>
-    new Promise((resolve) => {
-      const reqId = nextPortReq++;
-      const timer = setTimeout(() => {
-        portWaiters.delete(reqId);
-        resolve(null);
-      }, 250);
-      portWaiters.set(reqId, (res) => {
-        clearTimeout(timer);
-        resolve(res);
-      });
-      send({
-        type: "resolve_ports",
-        reqId,
-        tcp: payload.tcp,
-        udp: payload.udp,
-      });
-    });
+  const { meter, handle: handleMeterMessage } = connectMeter(opts, send);
 
-  const meter = new TrafficMeter({
-    home: opts.home,
-    party: opts.party,
-    emit: send,
-    resolvePorts,
-  });
-  meter.start();
+  function handleSchedule(msg) {
+    const reply = { type: "schedule", reqId: msg.reqId };
+    try {
+      if (!book) throw Error("无法读取计划，请检查 data/schedule.json。");
+      if (msg.action === "run") {
+        if (!keys.includes(msg.key) || busy || paused || closing)
+          throw Error("当前正在检测或已暂停，请稍后再试。");
+        if (!display.rows) throw Error("请先检查订阅绑定和内核状态。");
+        tick(msg.key === "check" ? "delta" : msg.key);
+      } else if (msg.action === "preview" || msg.action === "save") {
+        const save = msg.action === "save";
+        reply.times = book.configure(msg.key, msg.rule, save).map(localTime);
+        if (save) {
+          arm();
+          if (!busy && !paused && display.rows) emit(idle());
+        }
+      } else if (msg.action !== "get") throw Error("未知计划操作");
+      reply.rules = book.rules;
+    } catch (e) {
+      reply.error = e.code ? "无法保存计划，请检查本地数据目录。" : e.message;
+    }
+    send(reply);
+  }
 
+  // 正在探测时先通知 scan 取消；tick 的 finally 负责在清理后退出。
   const shutdown = () => {
     closing = true;
     clearTimeout(timer);
@@ -247,6 +254,7 @@ async function run(opts, command, send) {
     if (!busy) process.exit();
   };
 
+  // 单词命令控制生命周期；带参数的操作用单行 JSON。不要在 stdout 混入调试日志。
   const input = readline.createInterface({ input: process.stdin });
   input.on("line", (line) => {
     const cmd = line.trim();
@@ -254,85 +262,15 @@ async function run(opts, command, send) {
     if (cmd.startsWith("{")) {
       try {
         const msg = JSON.parse(cmd);
-        if (msg.cmd === "ports_resolved" && portWaiters.has(msg.reqId)) {
-          const fn = portWaiters.get(msg.reqId);
-          portWaiters.delete(msg.reqId);
-          fn(msg);
-          return;
-        }
-        if (msg.cmd === "schedule") {
-          const reply = { type: "schedule", reqId: msg.reqId };
-          try {
-            if (!book) throw Error("无法读取计划，请检查 data/schedule.json。");
-            if (msg.action === "run") {
-              if (!keys.includes(msg.key) || busy || paused || closing)
-                throw Error("当前正在检测或已暂停，请稍后再试。");
-              if (!display.rows) throw Error("请先检查订阅绑定和内核状态。");
-              tick(msg.key === "check" ? "delta" : msg.key);
-            } else if (msg.action === "preview" || msg.action === "save") {
-              const save = msg.action === "save";
-              reply.times = book
-                .configure(msg.key, msg.rule, save)
-                .map(localTime);
-              if (save) {
-                arm();
-                if (!busy && !paused && display.rows) emit(idle());
-              }
-            } else if (msg.action !== "get") throw Error("未知计划操作");
-            reply.rules = book.rules;
-          } catch (e) {
-            reply.error = e.code
-              ? "无法保存计划，请检查本地数据目录。"
-              : e.message;
-          }
-          send(reply);
-          return;
-        }
-        if (msg.cmd === "meter_query") {
-          const data = meter.query(msg.params || {});
-          send({ type: "meter_report", reqId: msg.reqId, data });
-          return;
-        }
-        if (msg.cmd === "meter_export_csv") {
-          try {
-            const csv = meter.exportCsv(msg.params || {});
-            fs.writeFileSync(msg.path, csv, "utf8");
-            send({
-              type: "meter_csv",
-              reqId: msg.reqId,
-              ok: true,
-              path: msg.path,
-            });
-          } catch (err) {
-            send({
-              type: "meter_csv",
-              reqId: msg.reqId,
-              ok: false,
-              error: err.message,
-            });
-          }
-          return;
-        }
-        if (msg.cmd === "meter_settings_get") {
-          send({
-            type: "meter_settings",
-            reqId: msg.reqId,
-            settings: meter.settings,
-          });
-          return;
-        }
-        if (msg.cmd === "meter_settings_set") {
-          const saved = meter.updateSettings(msg.settings || {});
-          send({ type: "meter_settings", reqId: msg.reqId, settings: saved });
-          return;
-        }
-        if (msg.cmd === "route_recheck") {
+        if (msg.cmd === "schedule") handleSchedule(msg);
+        else if (msg.cmd === "route_recheck") {
           refresh = true;
           backoff = 0;
           tick();
-          return;
-        }
-      } catch {}
+        } else handleMeterMessage(msg);
+      } catch {
+        // 一行就是一条消息。坏消息不能让监测进程退出，后续行仍可正常处理。
+      }
       return;
     }
     if (cmd === "quit") {
@@ -365,6 +303,7 @@ async function run(opts, command, send) {
   input.on("close", shutdown);
   await tick(book ? "" : "check");
 }
+// 进程入口：detect 仅读取环境，其余命令先占用数据目录中的 running.lock。
 async function cli() {
   const [command, core, group] = process.argv.slice(2);
   if (

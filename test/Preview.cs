@@ -540,6 +540,52 @@ class Preview : RouteTray {
         menu.Show(new Point(-30000,-30000));menu.Items[0].Select();RenderShot(menu,"tray");menu.Close();
         Console.WriteLine("Size, tab, filter, live update, traffic ledger and scroll checks passed.");
     }
+    // 在独立目录切换全部配色，不启动监测进程，也不写用户的设置。
+    static void CheckIcons() {
+        var root = Path.Combine(output, "icon-test");
+        var home = Path.Combine(root, "data");
+        Directory.CreateDirectory(home);
+        File.WriteAllText(Path.Combine(home, "icon-color.txt"), "obsolete");
+        Require(IconPalette.Load(home).id == "gold", "unknown icon did not fall back to gold");
+        using (var app = new Preview())
+        using (var sheet = new IconSheet(home, color => app.Call("ApplyIcon", color))) {
+            Open(sheet);
+            RenderShot(sheet, "icon-colors");
+            var buttons = sheet.Controls.OfType<IconSheet.IconChoice>().ToArray();
+            Require(buttons.Length == IconPalette.All.Length && buttons.Length >= 8, "missing icon choices");
+            var tray = app.Read<NotifyIcon>("icon");
+            var first = tray.Icon;
+            using (File.Open(Path.Combine(home, "icon-color.txt"), FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                buttons[1].PerformClick();
+                Require(buttons[0].Checked && tray.Icon == first, "failed save changed the active icon");
+                Require(sheet.Controls.OfType<Label>().Any(l => l.Text.StartsWith("未能保存")), "missing save error");
+            }
+            foreach (var button in buttons.Skip(1)) {
+                var previous = tray.Icon;
+                button.PerformClick();
+                Require(buttons.Single(b => b.Checked) == button, "selection not unique");
+                Require(IconPalette.Load(home) == button.Color, "icon not persisted");
+                Require(previous != tray.Icon && tray.Icon.Size == SystemInformation.SmallIconSize, "stale tray icon");
+                Require(app.Icon.Size == SystemInformation.IconSize, "wrong title bar icon size");
+            }
+            buttons[0].PerformClick();
+            buttons[0].Focus();
+            typeof(IconSheet).GetMethod("ProcessCmdKey", Flags).Invoke(sheet, new object[] { new Message(), Keys.Down });
+            Require(buttons[4].Checked && IconPalette.Load(home).id == "mint", "keyboard selection");
+            RenderShot(sheet, "icon-colors-applied");
+        }
+        Theme.SetDark(true);
+        using (var sheet = new IconSheet(home, color => {})) {
+            Open(sheet);
+            Require(sheet.Controls.OfType<IconSheet.IconChoice>().Single(b => b.Checked).Color.id == "mint", "saved icon not restored");
+            RenderShot(sheet, "icon-colors-dark");
+        }
+        using (var update = new UpdateWindow(root)) {
+            Open(update);
+            RenderShot(update, "update-mint");
+        }
+        Theme.SetDark(false);
+    }
     static void CheckSchedule() {
         var rules=new Dictionary<string,ScheduleRule>{
             {"check",new ScheduleRule{mode="daily",value="09:00"}},
@@ -553,7 +599,7 @@ class Preview : RouteTray {
             else if(action=="save")rules[key]=rule;
             return System.Threading.Tasks.Task.FromResult(reply);
         };
-        using(var d=Sheet.Settings(output,@"Software\Example\Missing",send,()=>{},()=>{})){
+        using(var d=Sheet.Settings(output,@"Software\Example\Missing",send,()=>{},()=>{},owner=>{})){
             Open(d);RenderShot(d,"settings");
             Require(d.Controls.OfType<PaperButton>().Count(b=>b.Enabled&&b.Text.StartsWith("每天 "))==3,"plan buttons");
         }
@@ -597,12 +643,13 @@ class Preview : RouteTray {
                 typeof(Sheet).GetMethod("ProcessCmdKey",Flags).Invoke(d,new object[]{new Message(),Keys.Escape});
                 Require(!d.Visible,"escape did not close the window");
             }
+            CheckIcons();
             CheckSchedule();
             using(var d=new UpdateWindow(output)){
-                d.Offer(new Version(0,5,0),new Version(0,6,0));
+                d.Offer(new Version(0,6,0),new Version(0,7,0));
                 Open(d);RenderShot(d,"update");
                 Require(d.AcceptButton!=null && d.Controls.OfType<PaperButton>().Any(b=>b.Text=="一键更新"),"missing update button");
-                d.Offer(new Version(0,6,0),new Version(0,6,0));
+                d.Offer(new Version(0,7,0),new Version(0,7,0));
                 Require(d.Controls.OfType<PaperButton>().Any(b=>b.Text=="完成"),"same version offered");
             }
             using(var d=Sheet.Note("导入全局覆写","在 Clash Party 中导入本地文件 MihomoAIRoute.js。\r\n启用全局覆写并重新应用配置，监测将自动开始。","打开目录",true)){Open(d);RenderShot(d,"note");}

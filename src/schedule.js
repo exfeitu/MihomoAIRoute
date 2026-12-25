@@ -3,13 +3,14 @@ const path = require("node:path");
 const { Cron } = require("croner");
 const { atomic, json } = require("./party");
 
+// 只在首次创建计划时使用。用户已经保存的时间从 schedule.json 读取。
 const defaults = {
   full: { mode: "daily", value: "03:00" },
   check: { mode: "daily", value: "09:00" },
   top: { mode: "daily", value: "15:00" },
 };
 const units = { minutes: 1, hours: 60, days: 1440 };
-const keys = ["full", "top", "check"]; // A larger scan includes the smaller tasks.
+const keys = ["full", "top", "check"]; // 同时到期时只执行范围最大的任务。
 
 function normalize(input) {
   const mode = input?.mode;
@@ -64,6 +65,7 @@ function upcoming(rule, since, count = 1) {
 }
 
 // Keep an interval aligned with its original start, even after sleep or slow scans.
+// 间隔任务保留原来的节奏。例如每小时整点运行，休眠后 10:20 唤醒，下次仍是 11:00。
 function anchor(rule, now) {
   if (rule.mode !== "interval") return now;
   const period = +rule.value * units[rule.unit] * 60000;
@@ -94,6 +96,7 @@ class ScheduleBook {
     this.rules = rules;
   }
 
+  // 预览和保存共用计算逻辑。只有 save 为真且规则有变更时才写盘。
   configure(key, input, save, now = Date.now()) {
     if (!keys.includes(key)) throw Error("未知监测任务");
     const rule = normalize(input);
@@ -115,8 +118,8 @@ class ScheduleBook {
     return Math.min(...keys.map((k) => this.rules[k].nextAt ?? Infinity));
   }
 
-  // Claim simultaneous or missed slots once, after the binding has been verified.
-  // A failed probe must not turn a daily traffic budget into a tight retry loop.
+  // 绑定验证成功后，先把所有已到期的时间点一次结清，再开始探测。
+  // 即使网络故障，下一次轮询也不会立刻重跑同一轮检测。
   take(now = Date.now()) {
     const due = keys.filter((k) => this.rules[k].nextAt <= now);
     if (due.length) {

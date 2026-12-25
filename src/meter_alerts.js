@@ -109,6 +109,8 @@ function normalizeEpochSec(v) {
   return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
 }
 
+// 月付要考虑本期重置或到期的时间，按量主要看剩余额度与近期用量。
+// 本机采样可能只覆盖部分设备，服务商给出了已用量时优先使用它。
 function computeBudgets(quotas, activeSub, settings, db, nowMs = Date.now()) {
   const nowSec = Math.floor(nowMs / 1000);
   const byName = new Map();
@@ -139,6 +141,7 @@ function computeBudgets(quotas, activeSub, settings, db, nowMs = Date.now()) {
     const expired = expireSec > 0 && expireSec <= nowSec;
     const stale = (cycle && updatedSec > 0 && updatedSec < cycle.startSec) ||
       (resetSec > 0 && resetSec <= nowSec);
+    // 先到期就不能把剩余流量摊到更晚的重置日。
     const boundary = resetSec && (!expireSec || resetSec < expireSec) ? resetSec : expireSec;
     const remainingDays = monthly && resetSec && !stale && !expired
       ? Math.ceil((boundary - nowSec) / 86400) : 0;
@@ -156,6 +159,7 @@ function computeBudgets(quotas, activeSub, settings, db, nowMs = Date.now()) {
     const percent = hasBalance ? (usedBytes / budgetBytes) * 100 : 0;
     const dailyAllowanceBytes = remainingDays ? remainingBytes / remainingDays : 0;
     let dailyAvgBytes = 0;
+    // 没有足够样本时保留空日期，避免把未知用量误报成确定的耗尽时间。
     let exhaustDate = "";
     if (hasBalance && !expired && (billingMode === "usage" || remainingDays)) {
       if (cycle) {

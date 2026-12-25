@@ -4,8 +4,7 @@ using System.IO;
 using System.Windows.Forms;
 
 internal static class UpdateLauncher {
-    // The helper must live outside the files it replaces. Ship it inside the
-    // application so a portable installation never depends on a separate download.
+    // Windows 会占用正在运行的程序文件。先把内嵌更新器释放到独立目录，主程序退出后它仍能继续安装。
     internal static void Open(Form owner) {
         try {
             string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "updates", "helper-" + Application.ProductVersion);

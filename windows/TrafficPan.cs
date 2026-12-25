@@ -49,6 +49,7 @@ internal sealed partial class TrafficChart : IMessageFilter {
             Ui.Text(g, past ? "超出保留期" : "未来时段", Theme.Tiny, r, Theme.Quiet, StringAlignment.Center);
     }
 
+    // 把拖动量换算成时间后按刻度移动。residual 保留不足一步的余量，慢慢拖动也能累积生效。
     void Pan(double seconds) {
         if (ToSec <= FromSec || seconds == 0) return;
         ClearHover();

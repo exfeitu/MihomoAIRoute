@@ -6,6 +6,7 @@ using System.Text;
 using System.Web.Script.Serialization;
 
 internal sealed partial class ReleaseUpdater {
+    // 调用安装目录里的 airoute.exe，让更新程序和用户手动操作走同一套启停流程。
     RouteStatus Command(string verb) {
         var info = new ProcessStartInfo(Path.Combine(root, "airoute.exe"), verb + " --json") {
             WorkingDirectory = root, CreateNoWindow = true, UseShellExecute = false,
@@ -30,6 +31,7 @@ internal sealed partial class ReleaseUpdater {
         if (previous.visible) Command("show");
     }
 
+    // 在停止旧进程之前保存运行状态。安装成功和回滚都要恢复原先的暂停状态及窗口可见性。
     internal void Apply(string stage, Version version) {
         if (version <= Current || InstalledVersion(root) != Current || InstalledVersion(stage) != version)
             throw new IOException("安装目录或版本已变化，请重新检查更新。");
@@ -39,6 +41,7 @@ internal sealed partial class ReleaseUpdater {
             throw new IOException("正在检测或保存配置，请稍后再更新。");
         var backup = Path.Combine(root, "updates", "backup-" + Current + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         Directory.CreateDirectory(backup);
+        // 每替换成功一个文件就压栈，失败时按相反顺序恢复。没有动过的文件不参与回滚。
         var replaced = new Stack<string>();
         report("正在保存运行状态并安全退出…");
         if (old.pid != 0) Command("stop");

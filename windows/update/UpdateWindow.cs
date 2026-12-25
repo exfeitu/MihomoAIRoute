@@ -29,8 +29,7 @@ internal sealed class UpdateWindow : Form {
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = Ui.Size(468, 248);
-        using (var stream = typeof(UpdateWindow).Assembly.GetManifestResourceStream("tray.ico"))
-            Icon = new Icon(stream, Ui.Size(36, 36));
+        Icon = IconPalette.Load(Path.Combine(root, "data")).CreateIcon(Ui.Size(36, 36));
         var logo = new Panel();
         logo.Paint += (s,e) => e.Graphics.DrawIcon(Icon, logo.ClientRectangle);
         Controls.Add(logo);

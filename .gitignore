@@ -3,6 +3,7 @@ dist/
 data/
 build/ui/
 build/flags/
+build/icons/
 build/assets.rsp
 build/tray.ico
 *.zip

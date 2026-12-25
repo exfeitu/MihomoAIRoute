@@ -18,6 +18,7 @@ internal static class Airoute {
         "meter-pause", "meter-resume", "top", "full", "start", "restart", "quit"
     };
 
+    // 按当前 Windows 会话和可执行文件完整路径匹配，避免停止另一份便携安装。
     static Process FindTray() {
         foreach (var p in Process.GetProcessesByName("MihomoAIRoute")) {
             try {
@@ -64,6 +65,7 @@ internal static class Airoute {
         throw new IOException("未能确认后台启动，请检查版本和进程状态");
     }
 
+    // 收到回复后仍要等待进程退出和后台锁释放，之后更新程序才能安全替换文件。
     static void Stop(Process tray) {
         if (tray == null) return;
         var ack = Request(tray, RouteCommand.Stop);

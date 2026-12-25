@@ -83,7 +83,7 @@ internal class Sheet : Form {
         box.LostFocus += (s, e) => panel.Invalidate();
     }
 
-    internal static Sheet Settings(string dataPath,string keyPath,ScheduleRequest request,Action onRebind=null,Action onUpdate=null){
+    internal static Sheet Settings(string dataPath,string keyPath,ScheduleRequest request,Action onRebind=null,Action onUpdate=null,Action<Form> chooseIcon=null){
         var form=new Sheet("监测设置",onUpdate!=null?518:onRebind!=null?468:418,"完成",false);
         var keys=new[]{"check","top","full"};
         var titles=new[]{"检查订阅变化","复测优先节点","全量检测"};
@@ -161,7 +161,14 @@ internal class Sheet : Form {
             try{Process.Start("explorer.exe","\""+dataPath+"\"");}
             catch(System.ComponentModel.Win32Exception){Tell(form,"无法打开本地目录","请在文件资源管理器中打开程序目录下的 data 文件夹。");}
         });
-        local.Place(26,290,428,40);
+        local.Place(26,290,chooseIcon==null?428:210,40);
+        if(chooseIcon!=null){
+            var palette=new PaperButton(form,"","row","spark",null);
+            palette.Place(242,290,212,40);
+            Action refreshColor=()=>palette.Text="图标配色 · "+IconPalette.Load(dataPath).label;
+            refreshColor();
+            palette.Click+=(s,e)=>{chooseIcon(form);refreshColor();};
+        }
         if(onRebind!=null){
             var rebind=new PaperButton(form,"修改内核路径 / 重新绑定订阅","row","nodes",()=>{
                 form.Close();

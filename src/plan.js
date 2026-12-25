@@ -3,6 +3,8 @@ const { isDeepStrictEqual: eq } = require("node:util");
 const { createHash } = require("node:crypto");
 const hash = (body) => createHash("sha256").update(body).digest("hex");
 const groups = (c) => c["proxy-groups"] || [];
+// 节点 id 用来对应历史成绩，revision 对整个节点配置取摘要。即使名字和地址没变，
+// 只要配置有变化，旧成绩也要重新验证。
 const inventory = (cfg) => {
   const rows = main(structuredClone(cfg), [], true);
   if (
@@ -14,6 +16,7 @@ const inventory = (cfg) => {
     throw Error("inventory");
   return rows.map((r) => ({ ...r, revision: hash(JSON.stringify(r.p)) }));
 };
+// 这里把 policy.js 的 main 函数本身写进覆写脚本。函数内部不能依赖 Node 的 require 或外部变量。
 function render(records, scoped = true) {
   return (
     "// MihomoAIRoute · generated\nfunction main(config) {\nreturn (" +
@@ -25,6 +28,8 @@ function render(records, scoped = true) {
     ");\n}\n"
   );
 }
+// full 测全部；top 测上次有评分的节点和新增、变更节点；check 只处理订阅变化。
+// 只有删除时也要返回空批次，让 merge 移除失效候选。返回 null 才表示完全不用更新。
 function jobs(rows, state, task) {
   if (!task) return null;
   const cache = new Map((state.results || []).map((r) => [r.id, r]));
@@ -40,13 +45,14 @@ function jobs(rows, state, task) {
   if (changed) return { kind: "delta", rows: rows.filter(needsTest) };
   return null;
 }
+// 探测是并发的，结果顺序不可靠。先验证批次完整，再按 id 覆盖缓存，最后按当前订阅取回仍存在的节点。
 function merge(rows, state, job, updates, now = Date.now()) {
   if (
     updates.length !== job.rows.length ||
     !eq(new Set(updates.map((x) => x.id)), new Set(job.rows.map((x) => x.id)))
   )
     throw Error("partial");
-  // Treat a complete loss of reachability as a monitoring outage.
+  // 整批都读不到出口地区时，保留上轮结果，避免本机断网清空所有候选。
   if (updates.length && !updates.some((x) => x.loc)) throw Error("offline");
   const map = new Map(
     [...(state.results || []), ...updates].map((x) => [x.id, x]),
@@ -55,6 +61,7 @@ function merge(rows, state, job, updates, now = Date.now()) {
   if (results.some((x) => !x)) throw Error("partial");
   const ids = (list) => list.map((x) => x.id);
   const ai = ids(results.filter((x) => x.ai));
+  // 普通 AI 记录通过基础检查的候选；Gemini 还要有完整三轮成绩，分数越小越优先。
   const priority = ids(
     results
       .filter((x) => x.ai && x.score && x.rounds.length === 3)
@@ -81,6 +88,7 @@ function merge(rows, state, job, updates, now = Date.now()) {
     updated: now,
   };
 }
+// 提交前先在副本上运行覆写。重复运行必须得到相同配置，两个新策略组的成员和顺序也必须与计划一致。
 function proposed(runtime, state) {
   const record = state.records.find((x) => eq(x.groups, state.groups));
   const members = new Map(inventory(runtime).map((r) => [r.id, r.p.name]));

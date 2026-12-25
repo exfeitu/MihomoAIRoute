@@ -1,3 +1,5 @@
+// 这个函数有两种用途。inspect 为 true 时只收集节点信息，否则返回分流配置。
+// plan.render 会把整个函数序列化给 Clash Party，保持函数自包含。修改函数体后要验证生成的覆写。
 function main(config, tested = [], inspect = false, scoped = true) {
   const group = "AI·避开港澳台",
     googleGroup = "Gemini·自动切换";

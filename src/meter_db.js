@@ -165,6 +165,7 @@ function migrateLegacy(db, legacyPath, opts = {}) {
   }
 }
 
+// usage 记录分组字节数，coverage 记录实际采样时长。放在同一个事务里，避免算日均时分子和分母不一致。
 function flushPending(db, entries, spanSec, nowSec) {
   if (!entries.length && !(spanSec > 0)) return;
   const insUsage = db.prepare(
@@ -284,6 +285,7 @@ function getSubUsageInRange(db, sub, fromSec, toSec) {
 
 // Use completed local dates with monitoring data. Idle subscriptions still count
 // as zero on those dates. Never divide lifetime provider usage by days this month.
+// 只看今天之前七天中有采样的日期。至少要有两天样本，避免把今天刚开始记录的流量外推成日均。
 function recentSubRates(db, nowSec) {
   const start = new Date(nowSec * 1000);
   start.setDate(start.getDate() - 7);
@@ -312,6 +314,8 @@ function getKnownSubscriptions(db) {
 
 const VALID_DIMS = new Set(["app", "host", "node", "sub", "grp"]);
 
+// 查询区间是 [fromSec, toSec)，开始时间计入，结束时间留给下一段。单位为 Unix 秒。
+// 先按订阅和时间算总量及趋势，再用应用、域名等筛选条件计算下方排行榜。
 function queryReport(db, params = {}) {
   const nowSec = Math.floor(Date.now() / 1000);
   const fromSec = Math.floor(Number(params.fromSec) || nowSec - 86400);

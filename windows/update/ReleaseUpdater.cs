@@ -67,6 +67,7 @@ internal sealed partial class ReleaseUpdater {
         return v;
     }
 
+    // 从 GitHub 的 latest 重定向读取正式版本标签，用户不需要安装 GitHub CLI。
     internal static Version Latest() {
         using (var r = Request(new Uri(Releases + "latest"), "HEAD")) return ParseRelease(r.Headers["Location"]);
     }
@@ -107,6 +108,7 @@ internal sealed partial class ReleaseUpdater {
         return "MihomoAIRoute-v" + version + "-win-x64.zip";
     }
 
+    // 先对照发布清单校验压缩包，再按固定文件名解压。清单与安装包来自同一发布页，校验和只能核对文件完整性。
     internal static void Extract(Stream package, string checksums, string destination, Version version) {
         string hash;
         using (var sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(package)).Replace("-", "").ToLowerInvariant();
@@ -137,6 +139,7 @@ internal sealed partial class ReleaseUpdater {
         if (InstalledVersion(destination) != version) throw new InvalidDataException("安装包版本与发布标签不符。");
     }
 
+    // 先在暂存目录完成下载和校验。只有 Apply 会让旧进程退出并替换文件。
     internal void Install(Version version) {
         if (version <= Current) throw new InvalidOperationException("只允许安装更新的正式版。");
         var stage = Path.Combine(root, "updates", "stage-" + Guid.NewGuid().ToString("N"));

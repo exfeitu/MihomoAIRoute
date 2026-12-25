@@ -9,6 +9,7 @@ const { groups, inventory, render, hash, proposed } = require("./plan");
 const read = (p) => fs.readFileSync(p, "utf8");
 const yaml = (p) => Y.parse(read(p), { merge: true, logLevel: "silent" });
 const json = (p) => JSON.parse(read(p).replace(/^\uFEFF/, ""));
+// 临时文件和目标文件在同一目录，先写完再改名，避免其他进程读到一半的 JSON。
 function atomic(p, data) {
   const temp = p + ".tmp-" + process.pid;
   try {
@@ -18,6 +19,7 @@ function atomic(p, data) {
     fs.rmSync(temp, { force: true });
   }
 }
+// 这里的 db 是检测状态 state.json。流量数据库 meter.sqlite 由 meter.js 单独管理。
 function paths(home, party) {
   return {
     home,
@@ -79,6 +81,7 @@ function init(opts, core, group, force = false) {
     }),
   );
 }
+// 节点检测可能持续几分钟。返回的 guard 会重新比对开始时的文件摘要，防止把旧结果写进新订阅。
 function snapshot(opts, state) {
   const pf = yaml(opts.profiles);
   if (pf.current !== state.id || !pf.items.some((x) => x.id === state.id))
@@ -200,6 +203,7 @@ function syntax(opts, core, body) {
     fs.rmSync(dir, { force: true, recursive: true, maxRetries: 3 });
   }
 }
+// 只恢复仍处于“原内容”或“本次写入内容”的文件。出现第三种内容说明可能有人改过，保留现场。
 async function rollback(opts, call) {
   const { folder, script, id, expected } = json(opts.pending);
   if (yaml(opts.profiles).current !== id) throw Error("recover");
@@ -219,6 +223,7 @@ async function rollback(opts, call) {
     await verify(cfg, call);
   fs.unlinkSync(opts.pending);
 }
+// 先校验，后写入。配置没有变化时仍需核对内核实际状态，但可以省去重载。
 async function commit(opts, snap, state, call, validate = syntax) {
   const cfg = proposed(snap.runtime, state);
   const code = render(state.records, state.scoped);
@@ -241,10 +246,13 @@ async function commit(opts, snap, state, call, validate = syntax) {
     path.join(opts.home, "backup-" + Date.now() + "-"),
   );
   const files = [snap.script, opts.runtime, opts.db];
+  // 下面三个数组按相同顺序对应覆写、运行配置和检测状态。恢复时也要沿用此顺序。
   const contents = [code, body, JSON.stringify(state)];
   for (const p of files)
     fs.copyFileSync(p, path.join(folder, path.basename(p)));
   snap.guard();
+  // 单个文件的原子替换无法保证三个文件同时成功。先记下备份位置和预期内容，
+  // 写入过程中若意外退出，下次 tick 会先处理这份 pending.json。
   atomic(
     opts.pending,
     JSON.stringify({
