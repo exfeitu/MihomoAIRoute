@@ -48,6 +48,10 @@ flowchart TD
 - **后台从哪里开始运行？** [engine.js](../src/engine.js) 底部的 `cli` 解析命令，`run` 管理监测和采集。安装包中的 `engine.cjs` 是 [构建脚本](../windows/build.ps1) 打包生成的，修改源码要从 `src/` 开始。
 - **终端怎样控制托盘？** [Airoute.cs](../windows/cli/Airoute.cs) 查找同一会话、同一安装目录的程序，经 [ControlPipe.cs](../windows/ControlPipe.cs) 把命令送到 `RouteTray.HandleCommand`。
 
+## 登录自启为什么只设置一次
+
+在 [Tray.cs](../windows/Tray.cs) 里，`ApplyFirstRunDefault` 在 `StartEngine` 前运行，因为后台会创建本地数据。[LoginStartup.cs](../windows/LoginStartup.cs) 发现已有数据时保留旧版的启动设置。新用户首次运行时会注册带 `--tray` 的启动命令，并记录已经处理过默认值。[Sheets.cs](../windows/Sheets.cs) 里的开关直接读写当前用户的启动项。这个记录让用户关闭自启后，即使重建数据目录也不会重复开启。
+
 ## 路线一 · 点下「复测优先节点」之后
 
 1. **接收命令。** 在 [Tray.cs](../windows/Tray.cs) 搜 `Send("top")`，再到 [engine.js](../src/engine.js) 看 `tick`。手动按钮和定时计划最终使用相同的检测流程。[schedule.js](../src/schedule.js) 的 `take` 负责合并同时到期的任务，避免全量检测后紧接着再测一次优先节点。

@@ -22,7 +22,7 @@ partial class RouteTray : Form {
 
     static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
     static readonly string Home = Path.Combine(Root, "data");
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    readonly LoginStartup loginStartup = new LoginStartup(Application.ExecutablePath);
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     readonly ControlPipe control = new ControlPipe();
     readonly object stdinLock = new object();
@@ -147,6 +147,12 @@ partial class RouteTray : Form {
             Theme.StyleWindow(this);
             icon.Visible = true;
             BeginInvoke((Action)(() => {
+                try {
+                    loginStartup.ApplyFirstRunDefault(Home);
+                } catch (Exception ex) {
+                    if (!LoginStartup.IsAccessError(ex)) throw;
+                    icon.ShowBalloonTip(5000, Text, "未能设置登录自启，可在「监测设置」中重试。", ToolTipIcon.Warning);
+                }
                 StartEngine();
                 control.Listen(HandleCommand);
             }));
@@ -193,7 +199,7 @@ partial class RouteTray : Form {
     }
 
     void Settings() {
-        using (var dialog = Sheet.Settings(Home, RunKey, RequestSchedule, Rebind, () => UpdateLauncher.Open(this), ChooseIcon))
+        using (var dialog = Sheet.Settings(Home, loginStartup, RequestSchedule, Rebind, () => UpdateLauncher.Open(this), ChooseIcon))
             dialog.ShowDialog(this);
     }
     void Rebind() {

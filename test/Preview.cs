@@ -599,10 +599,7 @@ class Preview : RouteTray {
             else if(action=="save")rules[key]=rule;
             return System.Threading.Tasks.Task.FromResult(reply);
         };
-        using(var d=Sheet.Settings(output,@"Software\Example\Missing",send,()=>{},()=>{},owner=>{})){
-            Open(d);RenderShot(d,"settings");
-            Require(d.Controls.OfType<PaperButton>().Count(b=>b.Enabled&&b.Text.StartsWith("每天 "))==3,"plan buttons");
-        }
+        CheckLoginStartup(send);
         using(var d=new ScheduleSheet("检查订阅变化","check",rules["check"],send)){
             Open(d);RenderShot(d,"schedule-daily");
             var buttons=d.Controls.OfType<PaperButton>().ToDictionary(b=>b.Text);
@@ -627,6 +624,48 @@ class Preview : RouteTray {
             RenderShot(d,"schedule-manual");
         }
         Theme.SetDark(false);
+    }
+    // 用随机测试子键模拟启动项，避免把 Preview.exe 加进真实登录启动列表。
+    static void CheckLoginStartup(ScheduleRequest send) {
+        string key = @"Software\MihomoAIRoute-Test-" + Guid.NewGuid().ToString("N");
+        string runKey = key + @"\Run", prefs = key + @"\Preferences";
+        string home = Path.Combine(output, Guid.NewGuid().ToString("N"));
+        const string exe = @"C:\Program Files\Mihomo AI Route\MihomoAIRoute.exe";
+        var user = Microsoft.Win32.Registry.CurrentUser;
+        try {
+            var startup = new LoginStartup(exe, runKey, prefs);
+            startup.ApplyFirstRunDefault(output);
+            Require(!startup.Enabled, "upgrade must preserve disabled startup");
+            startup.ApplyFirstRunDefault(home);
+            using (var run = user.OpenSubKey(runKey))
+                Require(run != null && (string)run.GetValue("MihomoAIRoute") == "\"" + exe + "\" --tray",
+                    "missing or unquoted first-run startup command");
+            using (var d = Sheet.Settings(output, startup, send, ()=>{}, ()=>{}, owner=>{})) {
+                Open(d);
+                RenderShot(d, "settings");
+                Require(d.Controls.OfType<PaperButton>().Count(b=>b.Enabled&&b.Text.StartsWith("每天 "))==3,"plan buttons");
+                var toggle = d.Controls.OfType<PaperButton>().Single(b=>b.Text=="登录时启动");
+                Require(toggle.Active, "first-run toggle is off");
+                toggle.PerformClick();
+                Require(!toggle.Active && !startup.Enabled, "startup not disabled");
+                RenderShot(d, "settings-startup-off");
+                var next = new LoginStartup(exe, runKey, prefs);
+                next.ApplyFirstRunDefault(home);
+                Require(!next.Enabled, "restart restored disabled startup");
+                toggle.PerformClick();
+                Require(toggle.Active && next.Enabled, "startup not re-enabled");
+                next.ApplyFirstRunDefault(output);
+                Require(next.Enabled, "upgrade lost enabled startup");
+            }
+            user.DeleteSubKey(prefs);
+            var other = new LoginStartup(@"D:\Portable\MihomoAIRoute.exe", runKey, prefs);
+            other.ApplyFirstRunDefault(home);
+            Require(!other.Enabled && startup.Enabled, "portable copy took over startup");
+        } finally {
+            user.DeleteSubKey(runKey, false);
+            user.DeleteSubKey(prefs, false);
+            user.DeleteSubKey(key, false);
+        }
     }
     [STAThread]
     public static void Main(string[] args){

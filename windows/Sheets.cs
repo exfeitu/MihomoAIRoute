@@ -4,7 +4,6 @@ using System.Windows.Forms;
 using System.IO;
 using System.Diagnostics;
 using System.Web.Script.Serialization;
-using Microsoft.Win32;
 
 internal class Sheet : Form {
     protected readonly int inset=26;
@@ -83,7 +82,7 @@ internal class Sheet : Form {
         box.LostFocus += (s, e) => panel.Invalidate();
     }
 
-    internal static Sheet Settings(string dataPath,string keyPath,ScheduleRequest request,Action onRebind=null,Action onUpdate=null,Action<Form> chooseIcon=null){
+    internal static Sheet Settings(string dataPath,LoginStartup startup,ScheduleRequest request,Action onRebind=null,Action onUpdate=null,Action<Form> chooseIcon=null){
         var form=new Sheet("监测设置",onUpdate!=null?518:onRebind!=null?468:418,"完成",false);
         var keys=new[]{"check","top","full"};
         var titles=new[]{"检查订阅变化","复测优先节点","全量检测"};
@@ -137,23 +136,26 @@ internal class Sheet : Form {
         form.Controls.Add(divider);divider.Place(26,231,428,1);
         var toggle=new PaperButton(form,"登录时启动","plain","",()=>{});
         toggle.Place(26,236,428,44);
-        using(var key=Registry.CurrentUser.OpenSubKey(keyPath))
-            toggle.Active=key!=null&&key.GetValue("MihomoAIRoute")!=null;
         toggle.AccessibleRole=AccessibleRole.CheckButton;
         Action refresh=()=>{
-            toggle.Text="登录时启动";
+            try {
+                toggle.Active=startup.Enabled;
+            } catch(Exception ex) {
+                if(!LoginStartup.IsAccessError(ex))throw;
+                toggle.Enabled=false;
+                toggle.Text="登录时启动 · 无法读取启动项";
+                toggle.AccessibleName=toggle.Text;
+                return;
+            }
             toggle.AccessibleName="登录时启动，"+(toggle.Active?"已开启":"已关闭");
         };
         refresh();
         toggle.Click+=(s,e)=>{
             try{
-                using(var key=Registry.CurrentUser.CreateSubKey(keyPath)){
-                    if(!toggle.Active)key.SetValue("MihomoAIRoute","\""+Application.ExecutablePath+"\" --tray");
-                    else key.DeleteValue("MihomoAIRoute",false);
-                }
-                toggle.Active=!toggle.Active;refresh();
+                startup.Enabled=!toggle.Active;
+                refresh();
             }catch(Exception ex){
-                if(!(ex is IOException||ex is UnauthorizedAccessException||ex is System.Security.SecurityException))throw;
+                if(!LoginStartup.IsAccessError(ex))throw;
                 Tell(form,"无法更改启动设置","请检查当前用户是否有权限修改 Windows 启动项。");
             }
         };
