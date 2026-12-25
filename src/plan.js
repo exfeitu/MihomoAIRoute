@@ -45,6 +45,39 @@ function jobs(rows, state, task) {
   if (changed) return { kind: "delta", rows: rows.filter(needsTest) };
   return null;
 }
+// 地区偏好只影响已有候选的顺序，不放宽 policy.js 和 probe.js 的准入条件。
+const geminiRegions = ["JP", "SG", "US", "KR", "CA", "AU", "NZ", "IN"];
+function rankGemini(results, order) {
+  if (
+    !Array.isArray(order) ||
+    new Set(order).size !== order.length ||
+    order.some((cc) => !geminiRegions.includes(cc))
+  )
+    throw Error("regions");
+  // 未选地区共用最后一个优先级，空列表自然恢复为全部按分数排列。
+  const tier = new Map(order.map((cc, index) => [cc, index]));
+  const rank = (node) => tier.get(node.loc) ?? order.length;
+  return results
+    .filter((x) => x.ai && x.score && x.rounds?.length === 3)
+    .sort((a, b) => rank(a) - rank(b) || a.score - b.score)
+    .map((x) => x.id);
+}
+
+// 调整地区时不发起网络探测，不改检测时间、历史、普通 AI 或其他订阅的候选。
+function reorderGemini(rows, state, order) {
+  const priority = rankGemini(state.results || [], order);
+  const records = state.records.map((record) => {
+    if (!eq(record.groups, state.groups)) return record;
+    if (
+      jobs(rows, state, "check") ||
+      !eq(new Set(priority), new Set(record.priority))
+    )
+      throw Error("stale");
+    return { ...record, priority, pageOK: priority };
+  });
+  return { ...state, geminiRegions: order, records };
+}
+
 // 探测是并发的，结果顺序不可靠。先验证批次完整，再按 id 覆盖缓存，最后按当前订阅取回仍存在的节点。
 function merge(rows, state, job, updates, now = Date.now()) {
   if (
@@ -61,15 +94,8 @@ function merge(rows, state, job, updates, now = Date.now()) {
   if (results.some((x) => !x)) throw Error("partial");
   const ids = (list) => list.map((x) => x.id);
   const ai = ids(results.filter((x) => x.ai));
-  // Gemini 只对通过三轮检测的候选按实测出口分组，组内仍按分数排序。
-  const priority = ids(
-    results
-      .filter((x) => x.ai && x.score && x.rounds.length === 3)
-      .sort(
-        (x, y) =>
-          Number(y.loc === "US") - Number(x.loc === "US") || x.score - y.score,
-      ),
-  );
+  const order = state.geminiRegions ?? [];
+  const priority = rankGemini(results, order);
   const record = {
     groups: state.groups,
     known: ids(results),
@@ -83,6 +109,7 @@ function merge(rows, state, job, updates, now = Date.now()) {
     .concat(record);
   return {
     ...state,
+    geminiRegions: order,
     revisions: Object.fromEntries(rows.map((r) => [r.id, r.revision])),
     records,
     results,
@@ -123,6 +150,7 @@ module.exports = {
   inventory,
   render,
   jobs,
+  reorderGemini,
   merge,
   proposed,
   safeLabel,

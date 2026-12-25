@@ -25,6 +25,7 @@ partial class RouteTray {
     }
     class MonitorUpdate {
         public string message, profile, updated, gemini, ai;
+        public string[] geminiRegions;
         public bool busy, paused;
         public int done, total;
         public NodeRow[] rows;
@@ -132,11 +133,12 @@ partial class RouteTray {
     // 有 type 的消息按用途分发，普通监测状态没有 type，最后按 MonitorUpdate 读取。
     void HandleEngineLine(string line) {
         try {
-            if (line.IndexOf("\"type\":\"schedule\"", StringComparison.Ordinal) >= 0) {
-                var reply = json.Deserialize<ScheduleReply>(line);
+            if (line.IndexOf("\"type\":\"schedule\"", StringComparison.Ordinal) >= 0 ||
+                line.IndexOf("\"type\":\"gemini_regions\"", StringComparison.Ordinal) >= 0) {
+                var reply = json.Deserialize<SettingsReply>(line);
                 BeginInvoke((Action)(() => {
-                    TaskCompletionSource<ScheduleReply> pending;
-                    if (scheduleRequests.TryGetValue(reply.reqId, out pending)) pending.TrySetResult(reply);
+                    TaskCompletionSource<SettingsReply> pending;
+                    if (settingsRequests.TryGetValue(reply.reqId, out pending)) pending.TrySetResult(reply);
                 }));
                 return;
             }
@@ -196,19 +198,28 @@ partial class RouteTray {
         } catch (ArgumentException) { } catch (InvalidOperationException) { }
     }
 
-    readonly Dictionary<int, TaskCompletionSource<ScheduleReply>> scheduleRequests =
-        new Dictionary<int, TaskCompletionSource<ScheduleReply>>();
+    readonly Dictionary<int, TaskCompletionSource<SettingsReply>> settingsRequests =
+        new Dictionary<int, TaskCompletionSource<SettingsReply>>();
 
-    // 保存和预览都要等同一 reqId 的回复；界面超时不代表后台一定没有保存。
-    async Task<ScheduleReply> RequestSchedule(string action, string key, ScheduleRule rule) {
+    Task<SettingsReply> RequestSchedule(string action, string key, ScheduleRule rule) {
+        return RequestSettings(id => new { cmd = "schedule", reqId = id, action, key, rule }, 5000);
+    }
+
+    // 地区顺序可能涉及内核校验与重载，比普通计划保存耗时更长。
+    Task<SettingsReply> SaveRegions(string[] regions) {
+        return RequestSettings(id => new { cmd = "gemini_regions", reqId = id, regions }, 60000);
+    }
+
+    // 每个请求只接受同一 reqId 的回复。界面超时不代表后台一定没有保存。
+    async Task<SettingsReply> RequestSettings(Func<int, object> build, int timeout) {
         int id = nextReqId++;
-        var pending = new TaskCompletionSource<ScheduleReply>();
-        scheduleRequests.Add(id, pending);
+        var pending = new TaskCompletionSource<SettingsReply>();
+        settingsRequests.Add(id, pending);
         try {
-            SendJson(new { cmd = "schedule", reqId = id, action, key, rule });
-            if (await Task.WhenAny(pending.Task, Task.Delay(5000)) == pending.Task) return await pending.Task;
-            return new ScheduleReply { error = "后台未响应，请重新打开设置核对计划。" };
-        } finally { scheduleRequests.Remove(id); }
+            SendJson(build(id));
+            if (await Task.WhenAny(pending.Task, Task.Delay(timeout)) == pending.Task) return await pending.Task;
+            return new SettingsReply { error = "后台未响应，请重新打开设置核对结果。" };
+        } finally { settingsRequests.Remove(id); }
     }
 
     void SendMeterQuery(Dictionary<string, object> p) {

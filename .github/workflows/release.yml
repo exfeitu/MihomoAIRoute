@@ -120,6 +120,6 @@ jobs:
           zip="MihomoAIRoute-$TAG-win-x64.zip"
           gh release create "$TAG" "$zip" MihomoUpdate.exe SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Mihomo AI Route $TAG · Windows x64" \
+            --title "Clash AI Route $TAG · Windows x64" \
             --generate-notes \
             --notes "首次安装请完整解压 $zip，运行 MihomoAIRoute.exe。v0.5.0 用户可单独下载 MihomoUpdate.exe，放在原 MihomoAIRoute.exe 旁运行并点击「一键更新」。v0.6.0 起可在托盘或监测设置中检查更新。程序未签名，校验值见 SHA256SUMS.txt。"

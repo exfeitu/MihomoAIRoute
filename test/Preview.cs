@@ -537,6 +537,9 @@ class Preview : RouteTray {
         Call("SelectTab",0);
         Theme.SetDark(false);App.GetMethod("ApplyTheme",Flags).Invoke(this,null);
         var menu=Read<ContextMenuStrip>("tray");
+        Require(Text=="Clash AI Route" && Read<NotifyIcon>("icon").Text.StartsWith(Text),"window or tray name");
+        Require(menu.Items[menu.Items.Count-2].Text=="重启应用" && menu.Items[menu.Items.Count-1].Text=="退出应用",
+            "restart and exit order");
         menu.Show(new Point(-30000,-30000));menu.Items[0].Select();RenderShot(menu,"tray");menu.Close();
         Console.WriteLine("Size, tab, filter, live update, traffic ledger and scroll checks passed.");
     }
@@ -594,7 +597,7 @@ class Preview : RouteTray {
         };
         var times=new[]{"2026-12-28 09:00:00","2026-12-29 09:00:00","2026-12-30 09:00:00"};
         ScheduleRequest send=(action,key,rule)=>{
-            var reply=new ScheduleReply{rules=rules,times=times};
+            var reply=new SettingsReply{rules=rules,times=times};
             if(rule!=null && rule.value=="invalid")reply.error="请填写五段 Cron，例如 0 9 * * 1-5。";
             else if(action=="save")rules[key]=rule;
             return System.Threading.Tasks.Task.FromResult(reply);
@@ -640,7 +643,7 @@ class Preview : RouteTray {
             using (var run = user.OpenSubKey(runKey))
                 Require(run != null && (string)run.GetValue("MihomoAIRoute") == "\"" + exe + "\" --tray",
                     "missing or unquoted first-run startup command");
-            using (var d = Sheet.Settings(output, startup, send, ()=>{}, ()=>{}, owner=>{})) {
+            using (var d = Sheet.Settings(output, startup, send, ()=>{}, ()=>{}, owner=>{}, owner=>{})) {
                 Open(d);
                 RenderShot(d, "settings");
                 Require(d.Controls.OfType<PaperButton>().Count(b=>b.Enabled&&b.Text.StartsWith("每天 "))==3,"plan buttons");
@@ -667,6 +670,77 @@ class Preview : RouteTray {
             user.DeleteSubKey(key, false);
         }
     }
+    static void CheckGeminiRegions() {
+        var counts = new Dictionary<string, int>{{"JP", 7}, {"US", 2}, {"SG", 3}};
+        string[] saved = null;
+        Func<string[], System.Threading.Tasks.Task<SettingsReply>> save = regions => {
+            saved = regions;
+            return System.Threading.Tasks.Task.FromResult(new SettingsReply());
+        };
+        using (var d = new GeminiSheet(null, counts, save)) {
+            Open(d);
+            RenderShot(d, "gemini-score");
+            var buttons = d.Controls.OfType<PaperButton>();
+            buttons.Single(b => b.AccessibleName == "新加坡，设为优先").PerformClick();
+            buttons.Single(b => b.AccessibleName == "日本，设为优先").PerformClick();
+            buttons.Single(b => b.AccessibleName == "上移日本").PerformClick();
+            Require(saved == null, "editing must not save");
+            RenderShot(d, "gemini-custom");
+            d.AcceptButton.PerformClick();
+            Require(saved.SequenceEqual(new[]{"JP","SG"}), "save custom region order");
+        }
+        Theme.SetDark(true);
+        using (var d = new GeminiSheet(saved, counts, save)) {
+            Open(d);
+            RenderShot(d, "gemini-dark");
+            d.Controls.OfType<PaperButton>().Single(b => b.Text == "恢复按评分").PerformClick();
+            d.AcceptButton.PerformClick();
+            Require(saved.Length == 0, "restore global score order");
+        }
+        Theme.SetDark(false);
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    static void CheckUpdateClose() {
+        // 发送与标题栏 × 相同的 WM_SYSCOMMAND / SC_CLOSE。用闸门固定时序，不访问网络。
+        int original=Application.OpenForms.Count;
+        for(int phase=0;phase<3;phase++) {
+            using(var d=new UpdateWindow(output))
+            using(var started=new System.Threading.ManualResetEventSlim())
+            using(var finish=new System.Threading.ManualResetEventSlim()) {
+                bool cancelled=false, applied=false;
+                Open(d);
+                Require(d.Text=="Clash AI Route","update title");
+                if(phase>0) {
+                    d.Offer(new Version(0,7,2),new Version(0,8,0),(v,token)=>{
+                        started.Set();
+                        if(!finish.Wait(5000))throw new TimeoutException();
+                        cancelled=token.IsCancellationRequested;
+                        if(phase==1)token.ThrowIfCancellationRequested();
+                        applied=true;
+                    });
+                    d.AcceptButton.PerformClick();
+                    Require(started.Wait(5000),"install did not start");
+                }
+                SendMessage(d.Handle,0x112,new IntPtr(0xf060),IntPtr.Zero);
+                Require(!d.Visible && d.IsDisposed,"update window blocked close");
+                finish.Set();
+                d.WaitForWorker();
+                Application.DoEvents();
+                Require(Application.OpenForms.Count==original,"dialog reopened");
+                Require(cancelled==(phase>0) && applied==(phase==2),"wrong close behaviour");
+            }
+        }
+        using(var d=new UpdateWindow(output)) {
+            Open(d);
+            d.Offer(new Version(0,8,0),new Version(0,8,0));
+            d.AcceptButton.PerformClick();
+            Require(d.IsDisposed,"reopen and finish");
+        }
+        Console.WriteLine("SC_CLOSE, cancellation, background completion and explicit reopen passed.");
+    }
+
     [STAThread]
     public static void Main(string[] args){
         output=args[0];Directory.CreateDirectory(output);
@@ -683,7 +757,9 @@ class Preview : RouteTray {
                 Require(!d.Visible,"escape did not close the window");
             }
             CheckIcons();
+            CheckGeminiRegions();
             CheckSchedule();
+            CheckUpdateClose();
             using(var d=new UpdateWindow(output)){
                 d.Offer(new Version(0,6,0),new Version(0,7,0));
                 Open(d);RenderShot(d,"update");

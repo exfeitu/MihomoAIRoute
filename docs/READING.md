@@ -1,4 +1,4 @@
-# 从一次点击读懂 Mihomo AI Route
+# 从一次点击读懂 Clash AI Route
 
 第一次读这个仓库，建议先做下面的两分钟实验，再沿着感兴趣的一条路线读。每个链接都指向源码，打开文件后用 Ctrl + F 搜索文中的函数名。
 
@@ -57,7 +57,7 @@ flowchart TD
 1. **接收命令。** 在 [Tray.cs](../windows/Tray.cs) 搜 `Send("top")`，再到 [engine.js](../src/engine.js) 看 `tick`。手动按钮和定时计划最终使用相同的检测流程。[schedule.js](../src/schedule.js) 的 `take` 负责合并同时到期的任务，避免全量检测后紧接着再测一次优先节点。
 2. **确定范围。** [party.js](../src/party.js) 的 `snapshot` 读取当前绑定并记住文件内容的摘要。接下来就是刚才实验里的 `jobs`。
 3. **得到评分。** [probe.js](../src/probe.js) 的 `scan` 安排多节点检测，`measure` 测一个节点。成功的一轮会把应用页、登录入口和资源请求耗时相加。假设三轮分别是 1000、1200、2000 毫秒，平均为 1400，最慢为 2000。两者再取平均，评分就是 **1700 毫秒**。所以偶尔很慢的节点会被排到后面。
-4. **合并成绩。** [plan.js](../src/plan.js) 的 `merge` 按节点 ID 把新成绩放回订阅列表。Gemini 只保留通过三轮检测的候选，先排实测出口为美国的节点，再排其他合格节点，两组各自按评分从低到高排列。比如美国节点得 1700 毫秒，日本节点得 900 毫秒，美国节点仍排在前面。普通 AI 的顺序不受影响。整批探测都拿不到出口地区时保留旧成绩。
+4. **合并成绩。** [plan.js](../src/plan.js) 的 `merge` 按节点 ID 把新成绩放回订阅列表。`rankGemini` 只保留通过三轮检测的候选。默认按评分排序。若在 [GeminiSheet.cs](../windows/GeminiSheet.cs) 选择日本、新加坡，`state.json` 中的 `geminiRegions` 就是 `["JP","SG"]`。实测日本出口先排，新加坡其次，其他地区共用最后一档。每档内部按评分排序。保存时 `reorderGemini` 复用已有成绩，保留普通 AI 的候选顺序和检测历史。
 5. **提交并刷新。** [party.js](../src/party.js) 的 `commit` 会检查检测期间文件有没有变化，校验配置并保留恢复信息。后台发出状态后，[Tray.Engine.cs](../windows/Tray.Engine.cs) 的 `HandleEngineLine` 通过 `BeginInvoke` 把刷新交回窗口线程。
 
 改分流规则前，先看 [policy.js](../src/policy.js) 和 `plan.render`。后者会把整个 `main` 函数转成文本写进覆写。函数内部添加注释也会改变生成文件的摘要。只想解释实现时，写在函数外面即可。

@@ -71,6 +71,12 @@ internal static class UpdaterTest {
             Invalid(() => ReleaseUpdater.Extract(new MemoryStream(unsafeZip), Sum(unsafeZip,version), stage, version));
             Require(!Directory.EnumerateFiles(stage).Any() && File.ReadAllText(state) == "keep", "unexpected file written");
             ReleaseUpdater.Extract(new MemoryStream(bytes), Sum(bytes,version), stage, version);
+            // 关闭时已完成校验，尚未停机，安装文件必须保持原样。
+            bool cancelled = false;
+            try { old.Apply(stage, version, new System.Threading.CancellationToken(true)); }
+            catch (OperationCanceledException) { cancelled = true; }
+            Require(cancelled && !Directory.Exists(Path.Combine(home,"updates")) &&
+                new ReleaseUpdater(home,Console.WriteLine).Current == old.Current, "cancelled before stop");
             bool failed = false;
             using (File.Open(Path.Combine(home, "engine.cjs"),FileMode.Open,FileAccess.Read,FileShare.None)) {
                 try { old.Apply(stage, version); } catch (IOException) { failed = true; }
@@ -79,7 +85,11 @@ internal static class UpdaterTest {
             Require(!File.Exists(Path.Combine(stage,"MihomoAIRoute.exe")), "rollback never exercised");
             stage = Directory.CreateDirectory(Path.Combine(home, "second")).FullName;
             ReleaseUpdater.Extract(new MemoryStream(bytes), Sum(bytes,version), stage, version);
-            old.Apply(stage, version);
+            // 模拟停机后用户关窗，更新器仍须走完整个替换流程。
+            var close = new System.Threading.CancellationTokenSource();
+            var background = new ReleaseUpdater(home, text => close.Cancel());
+            background.Apply(stage, version, close.Token);
+            Require(close.IsCancellationRequested, "close during install not exercised");
             Require(new ReleaseUpdater(home,Console.WriteLine).Current == version, "install failed");
             Require(File.ReadAllText(state) == "keep", "data changed");
             using (var embedded=Assembly.Load(File.ReadAllBytes(Path.Combine(dist,"MihomoAIRoute.exe"))).GetManifestResourceStream("MihomoUpdate.exe"))

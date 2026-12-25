@@ -15,7 +15,7 @@ partial class RouteTray : Form {
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         bool first;
         using (var singleton = new Mutex(true, @"Local\MihomoAIRoute", out first)) {
-            if (!first) { if (Array.IndexOf(args, "--tray") < 0) Sheet.Tell(null, "监测程序已在运行", "双击系统托盘中的 Mihomo AI Route 图标即可打开面板。"); return; }
+            if (!first) { if (Array.IndexOf(args, "--tray") < 0) Sheet.Tell(null, "监测程序已在运行", "双击系统托盘中的 " + ProductInfo.DisplayName + " 图标即可打开面板。"); return; }
             Application.Run(new RouteTray(Array.IndexOf(args, "--tray") >= 0));
         }
     }
@@ -40,7 +40,7 @@ partial class RouteTray : Form {
     readonly PaperButton fold, appearance;
     readonly PaperButton full, top, settings, pause, nodes, records, traffic, filter;
     readonly ContextMenuStrip filters = Theme.Menu(), tray = Theme.Menu();
-    readonly ToolStripMenuItem trayScan, trayTop, trayPause;
+    readonly ToolStripMenuItem trayScan, trayTop, trayPause, trayRestart;
     readonly ToolStripMenuItem trayToday, traySpeed, traySub, trayMeterPause;
     readonly string[] modes = { "全部节点", "Gemini 候选", "普通 AI 候选", "未入选" };
     NodeRow[] shown = new NodeRow[0];
@@ -56,7 +56,7 @@ partial class RouteTray : Form {
 
     internal RouteTray(bool silent) {
         silentStart = silent;
-        Text = "Mihomo AI Route";
+        Text = ProductInfo.DisplayName;
         if (silent) { ShowInTaskbar = false; WindowState = FormWindowState.Minimized; }
         AutoScaleMode = AutoScaleMode.None; Font = Theme.Body;
         BackColor = Theme.Paper; ForeColor = Theme.Ink;
@@ -130,10 +130,12 @@ partial class RouteTray : Form {
         trayTop = Theme.Item(tray, "复测优先节点", () => Send("top"));
         trayPause = Theme.Item(tray, "暂停监测", TogglePause);
         Theme.Item(tray, "监测设置", () => { OpenPanel(); Settings(); });
+        Theme.Item(tray, "Gemini 地区优先级", () => ChooseRegions(this));
         Theme.Item(tray, "图标配色", () => ChooseIcon(this));
         tray.Items.Add(new ToolStripSeparator());
         Theme.Item(tray, "检查更新", () => UpdateLauncher.Open(this));
-        Theme.Item(tray, "退出", Quit);
+        trayRestart = Theme.Item(tray, "重启应用", Restart);
+        Theme.Item(tray, "退出应用", Quit);
         trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = false;
 
         icon.Text = Text;
@@ -198,8 +200,17 @@ partial class RouteTray : Form {
         }
     }
 
+    void ChooseRegions(Form owner) {
+        var counts = (current.rows ?? new NodeRow[0]).Where(row => row.rank > 0)
+            .GroupBy(row => row.loc).ToDictionary(group => group.Key, group => group.Count());
+        using (var dialog = new GeminiSheet(current.geminiRegions, counts, SaveRegions)) {
+            if (!owner.Visible) dialog.StartPosition = FormStartPosition.CenterScreen;
+            dialog.ShowDialog(owner);
+        }
+    }
+
     void Settings() {
-        using (var dialog = Sheet.Settings(Home, loginStartup, RequestSchedule, Rebind, () => UpdateLauncher.Open(this), ChooseIcon))
+        using (var dialog = Sheet.Settings(Home, loginStartup, RequestSchedule, Rebind, () => UpdateLauncher.Open(this), ChooseIcon, ChooseRegions))
             dialog.ShowDialog(this);
     }
     void Rebind() {
@@ -310,11 +321,33 @@ partial class RouteTray : Form {
         };
     }
 
+    // 由安装目录内的 CLI 等待旧进程释放托盘图标、单实例锁和账本，再启动新实例。
+    // UI 线程必须继续处理 CLI 的 stop 消息，不能同步等待 CLI 退出。
+    async void Restart() {
+        if (exitRequested || !trayRestart.Enabled) return;
+        trayRestart.Enabled = false;
+        try {
+            var info = new ProcessStartInfo(Path.Combine(Root, "airoute.exe"), "restart") {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Root,
+                RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8
+            };
+            using (var command = Process.Start(info)) {
+                string error = await command.StandardError.ReadToEndAsync();
+                if (!exitRequested && !IsDisposed && error.Trim().Length > 0)
+                    icon.ShowBalloonTip(5000, Text, error.Trim(), ToolTipIcon.Warning);
+            }
+        } catch (Exception ex) {
+            if (!exitRequested && !IsDisposed) icon.ShowBalloonTip(5000, Text, ex.Message, ToolTipIcon.Warning);
+        } finally {
+            if (!exitRequested && !IsDisposed) trayRestart.Enabled = true;
+        }
+    }
+
     // 关窗口默认只隐藏。真正退出要先通知后台写完账本，再由子进程退出回调关闭窗体。
     void Quit() {
         if (exitRequested) return;
         exitRequested = true; Send("quit"); status.Text = "等待当前请求结束…";
-        trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = full.Enabled = top.Enabled = pause.Enabled = false;
+        trayRestart.Enabled = trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = full.Enabled = top.Enabled = pause.Enabled = false;
         if (child == null || child.HasExited) Close();
     }
 
@@ -407,7 +440,7 @@ partial class RouteTray : Form {
         }
 
         // NotifyIcon.Text strictly limited to 63 chars on .NET 4.8
-        string tip = "Mihomo AI Route\n↓" + Theme.FormatSpeed(ms.downSpeed) + " ↑" + Theme.FormatSpeed(ms.upSpeed) + "\n今日 " + Theme.FormatBytes(todayTot);
+        string tip = ProductInfo.DisplayName + "\n↓" + Theme.FormatSpeed(ms.downSpeed) + " ↑" + Theme.FormatSpeed(ms.upSpeed) + "\n今日 " + Theme.FormatBytes(todayTot);
         if (tip.Length > 63) tip = tip.Substring(0, 63);
         icon.Text = tip;
 

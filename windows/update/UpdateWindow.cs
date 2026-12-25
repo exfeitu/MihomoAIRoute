@@ -14,13 +14,15 @@ internal sealed class UpdateWindow : Form {
     readonly Label heading, detail, versions;
     readonly PaperButton action;
     readonly string root;
-    ReleaseUpdater updater;
+    readonly CancellationTokenSource closed = new CancellationTokenSource();
+    Task worker;
+    Action<Version, CancellationToken> install;
     Version latest;
-    bool installing;
+    bool available;
 
     internal UpdateWindow(string directory) {
         root = directory;
-        Text = "Mihomo AI Route";
+        Text = ProductInfo.DisplayName;
         BackColor = Theme.Paper;
         ForeColor = Theme.Ink;
         Font = Theme.Body;
@@ -36,7 +38,7 @@ internal sealed class UpdateWindow : Form {
         logo.Place(25, 27, 36, 36);
         heading = Theme.Label(this, "正在检查更新", Theme.Heading, Theme.Ink);
         heading.Place(75, 15, 366, 34);
-        versions = Theme.Label(this, "Mihomo AI Route", Theme.Small, Theme.Quiet);
+        versions = Theme.Label(this, ProductInfo.DisplayName, Theme.Small, Theme.Quiet);
         versions.Place(75, 48, 366, 23);
         detail = Theme.Label(this, "", Theme.Body, Theme.Quiet);
         detail.TextAlign = ContentAlignment.TopLeft;
@@ -50,7 +52,7 @@ internal sealed class UpdateWindow : Form {
         action.Place(308, 186, 134, 38);
         AcceptButton = action;
         HandleCreated += (s,e) => Theme.StyleWindow(this);
-        FormClosing += (s,e) => { if (installing && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
+        FormClosed += (s,e) => closed.Cancel();
     }
 
     void ShowState(string title, string text, string button) {
@@ -60,54 +62,75 @@ internal sealed class UpdateWindow : Form {
         action.Enabled = true;
     }
 
-    internal void Offer(Version current, Version available) {
-        latest = available;
-        versions.Text = "当前版本  v" + current + (available > current ? "    →    v" + available : "");
-        if (available > current)
+    internal void Offer(Version current, Version target, Action<Version, CancellationToken> installer = null) {
+        latest = target;
+        available = target > current;
+        install = installer;
+        versions.Text = "当前版本  v" + current + (available ? "    →    v" + target : "");
+        if (available)
             ShowState("发现新版本", "从 GitHub 下载并校验后，运行中的程序会自动重启。\r\n订阅、监测计划和流量历史都会保留。", "一键更新");
         else
             ShowState("已是最新版本", "当前版本无需更新。", "完成");
     }
 
-    async void Check() {
+    // 关闭窗口和网络回调可能同时发生。后台任务只投递消息，绝不等待 UI，
+    // 这样窗口销毁后仍能独立完成清理或安装，且不会因控件已释放触发回滚。
+    void Post(Action show) {
+        if (closed.IsCancellationRequested || !IsHandleCreated) return;
+        try {
+            BeginInvoke((Action)(() => { if (!closed.IsCancellationRequested && !IsDisposed) show(); }));
+        } catch (InvalidOperationException) { /* 句柄恰好已销毁 */ }
+    }
+
+    void Check() {
         latest = null;
         action.Enabled = false;
         heading.Text = "正在检查更新";
         detail.Text = "正在连接 GitHub…";
         action.Text = "检查中…";
-        try {
-            updater = new ReleaseUpdater(root, text => {
-                if (!IsDisposed) BeginInvoke((Action)(() => detail.Text = text));
-            });
-            versions.Text = "当前版本  v" + updater.Current;
-            var v = await Task.Run(() => ReleaseUpdater.Latest());
-            if (!IsDisposed) Offer(updater.Current, v);
-        } catch (Exception ex) {
-            if (!IsDisposed) ShowState("无法检查更新", Describe(ex), "重试");
-        }
+        worker = Task.Run(() => {
+            try {
+                var updater = new ReleaseUpdater(root, text => Post(() => detail.Text = text));
+                Post(() => versions.Text = "当前版本  v" + updater.Current);
+                var v = ReleaseUpdater.Latest(closed.Token);
+                Post(() => Offer(updater.Current, v, updater.Install));
+            } catch (Exception ex) {
+                Post(() => ShowState("无法检查更新", Describe(ex), "重试"));
+            }
+        });
     }
 
-    async void ClickAction() {
+    void ClickAction() {
         if (latest == null) { Check(); return; }
-        if (latest <= updater.Current) { Close(); return; }
-        installing = true;
+        if (!available) { Close(); return; }
         action.Enabled = false;
         heading.Text = "正在更新";
         action.Text = "更新中…";
         detail.Text = "正在获取校验文件…";
-        try {
-            await Task.Run(() => updater.Install(latest));
-            heading.Text = "更新完成";
-            versions.Text = "当前版本  v" + latest;
-            detail.Text = "已安装 v" + latest + "，此窗口将自动关闭。";
-            installing = false;
-            await Task.Delay(1600);
-            if (!IsDisposed) Close();
-        } catch (Exception ex) {
-            installing = false;
-            latest = null;
-            ShowState("更新未完成", Describe(ex), "重新检查");
-        }
+        worker = Task.Run(() => {
+            try {
+                install(latest, closed.Token);
+                Post(Completed);
+            } catch (Exception ex) {
+                Post(() => {
+                    latest = null;
+                    ShowState("更新未完成", Describe(ex), "重新检查");
+                });
+            }
+        });
+    }
+
+    async void Completed() {
+        heading.Text = "更新完成";
+        versions.Text = "当前版本  v" + latest;
+        detail.Text = "已安装 v" + latest + "，此窗口将自动关闭。";
+        await Task.Delay(1600);
+        if (!IsDisposed) Close();
+    }
+
+    internal void WaitForWorker() {
+        if (worker != null) worker.Wait();
+        closed.Dispose();
     }
 
     static string Describe(Exception ex) {
@@ -125,16 +148,15 @@ internal sealed class UpdateWindow : Form {
         string folder = embedded ? here.Parent.Parent.FullName : here.FullName;
         bool silent = args.Length == 1 && (args[0] == "--check" || args[0] == "--install");
         bool first;
-        using (var guard = new Mutex(true, @"Local\MihomoAIRoute.Updater", out first)) {
-            if (!first) {
-                if (!silent) MessageBox.Show("更新窗口已经打开，请切换到该窗口。", "Mihomo AI Route");
-                return 1;
-            }
+        using (var guard = new Mutex(true, ProductInfo.UpdateMutex, out first)) {
+            if (!first) return 1;
             if (!silent) {
                 Theme.SetDark(args.Contains("--dark"));
                 using (var window = new UpdateWindow(folder)) {
                     window.Shown += (s,e) => window.Check();
                     Application.Run(window);
+                    // 窗口已关闭，独立更新进程仍持有互斥锁，直到后台工作安全结束。
+                    window.WaitForWorker();
                 }
                 return 0;
             }

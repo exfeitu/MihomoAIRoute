@@ -78,9 +78,17 @@ internal static class Airoute {
     static RouteStatus Run(string verb) {
         using (var tray = FindTray()) {
             if (verb == "start") return Start(tray);
-            if (verb == "restart" || verb == "stop" || verb == "quit") {
+            if (verb == "restart") {
+                // 不允许手动重启插入更新器的 stop → 替换文件 → start 流程。
+                bool first;
+                using (var gate = new Mutex(true, ProductInfo.UpdateMutex, out first)) {
+                    if (!first) throw new IOException("请先关闭更新窗口，或等待更新完成后再重启。");
+                    Stop(tray);
+                    return Start(null);
+                }
+            }
+            if (verb == "stop" || verb == "quit") {
                 Stop(tray);
-                if (verb == "restart") return Start(null);
                 return new RouteStatus { state = "stopped" };
             }
             if (tray == null) {
@@ -116,9 +124,9 @@ internal static class Airoute {
                 try { result = Run(verb); } finally { gate.ReleaseMutex(); }
             }
             if (json) Console.WriteLine(Json.Serialize(result));
-            else if (result.pid == 0) Console.WriteLine("Mihomo AI Route 已退出");
+            else if (result.pid == 0) Console.WriteLine(ProductInfo.DisplayName + " 已退出");
             else if (verb == "status" || verb == "start" || verb == "restart")
-                Console.WriteLine("Mihomo AI Route v{0}  {1}  PID {2}  后台 {3}  流量记录 {4}",
+                Console.WriteLine(ProductInfo.DisplayName + " v{0}  {1}  PID {2}  后台 {3}  流量记录 {4}",
                     result.version, result.state, result.pid, result.workerPid, result.meter);
             else Console.WriteLine("已发送 " + verb);
             return 0;

@@ -2,8 +2,10 @@
 const fs = require("node:fs"),
   path = require("node:path");
 const readline = require("node:readline");
-const { jobs, merge, safeLabel } = require("./plan");
+const { isDeepStrictEqual: eq } = require("node:util");
+const { jobs, merge, reorderGemini, safeLabel } = require("./plan");
 const {
+  atomic,
   paths,
   detect,
   init,
@@ -17,6 +19,8 @@ const { scan } = require("./probe");
 const { ScheduleBook, keys } = require("./schedule");
 const { connectMeter } = require("./meter_ipc");
 const errors = {
+  regions: "地区顺序无效，请勿重复选择",
+  stale: "节点已变更，请先检查订阅变化或执行全量检测",
   inactive: "未选中绑定订阅，监测暂停",
   unbound: "请先导入并全局启用生成的覆写，或检查覆写是否已被修改",
   sync: "等待客户端加载绑定配置及规则模式",
@@ -47,6 +51,7 @@ function view(state, rows) {
   );
   return {
     profile: safeLabel(state.groups[0]),
+    geminiRegions: state.geminiRegions ?? [],
     updated: localTime(state.updated),
     history: state.history || [],
     rows: rows
@@ -108,7 +113,7 @@ async function run(opts, command, send) {
   const emit = (message, extra = {}) =>
     send({ ...display, busy, paused, message, ...extra });
   // 检测主线：读取快照 → 选节点 → 隔离探测 → 合并结果 → 核验并提交。
-  async function tick(manual = "") {
+  async function tick(manual = "", regionRequest = null) {
     if (busy || closing || (paused && !manual)) return;
     if (
       !manual &&
@@ -135,7 +140,7 @@ async function run(opts, command, send) {
       // 兼容两种入口：命令行 check 只读状态，界面“检查订阅变化”传 delta，
       // 交给 jobs 时才叫 check。自动计划在绑定验证成功后才消费到期时间。
       let task = manual;
-      if (manual === "check") task = null;
+      if (manual === "check" || regionRequest) task = null;
       else if (manual === "delta") task = "check";
       if (!manual && book) {
         task = book.take();
@@ -145,6 +150,35 @@ async function run(opts, command, send) {
       refresh = false;
       backoff = 0;
       const job = jobs(snap.rows, state, task);
+      // v0.7.2 的历史顺序可能固定美国优先。只在监测模式下用有效缓存迁移一次。
+      // 如果订阅已经变化，等待下一轮检测更新成绩，不能用旧成绩直接覆盖配置。
+      const migrate =
+        !manual &&
+        !job &&
+        state.geminiRegions === undefined &&
+        state.results?.length &&
+        !jobs(snap.rows, state, "check");
+      if (regionRequest || migrate) {
+        const order = regionRequest ? regionRequest.regions : [];
+        const next = reorderGemini(snap.rows, state, order);
+        if (eq(state.records, next.records)) {
+          // 尚未检测或候选顺序不变时只保存偏好，不重载内核。
+          snap.guard();
+          atomic(opts.db, JSON.stringify(next));
+          display.geminiRegions = order;
+        } else {
+          emit("正在应用 Gemini 地区顺序");
+          await commit(opts, snap, next, api);
+          display = view(next, snap.rows);
+          refresh = true;
+          backoff = Date.now() + 1500;
+        }
+        busy = false;
+        emit(regionRequest ? "已更新 · Gemini 地区顺序" : idle());
+        if (regionRequest)
+          send({ type: "gemini_regions", reqId: regionRequest.reqId });
+        return;
+      }
       if (!job) {
         busy = false;
         emit(
@@ -200,7 +234,14 @@ async function run(opts, command, send) {
       // 前置条件未满足时稍后重试；已经领取的任务不会因探测失败反复消耗流量。
       backoff =
         refresh || (book && book.next() <= Date.now()) ? Date.now() + 60000 : 0;
-      emit(errors[key] || "检查失败，请检查配置和内核状态");
+      const message = errors[key] || "检查失败，请检查配置和内核状态";
+      emit(message);
+      if (regionRequest)
+        send({
+          type: "gemini_regions",
+          reqId: regionRequest.reqId,
+          error: message,
+        });
       if (command !== "watch") process.exitCode = 1;
     } finally {
       busy = false;
@@ -263,7 +304,15 @@ async function run(opts, command, send) {
       try {
         const msg = JSON.parse(cmd);
         if (msg.cmd === "schedule") handleSchedule(msg);
-        else if (msg.cmd === "route_recheck") {
+        else if (msg.cmd === "gemini_regions") {
+          if (busy || paused || closing)
+            send({
+              type: "gemini_regions",
+              reqId: msg.reqId,
+              error: "请等待检测完成或恢复监测后再保存。",
+            });
+          else tick("regions", msg);
+        } else if (msg.cmd === "route_recheck") {
           refresh = true;
           backoff = 0;
           tick();

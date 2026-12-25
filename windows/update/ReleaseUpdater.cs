@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 // Read only the stable channel. Neither URLs nor paths come from release notes.
 internal sealed partial class ReleaseUpdater {
@@ -33,14 +34,16 @@ internal sealed partial class ReleaseUpdater {
             if (!File.Exists(path)) throw new IOException("请把升级工具放到含 MihomoAIRoute.exe 和 airoute.exe 的安装目录中再运行。");
             var info = FileVersionInfo.GetVersionInfo(path);
             Version v;
-            if (info.ProductName != "Mihomo AI Route" || !Version.TryParse(info.ProductVersion, out v) ||
+            if ((info.ProductName != ProductInfo.LegacyName && info.ProductName != ProductInfo.DisplayName) ||
+                !Version.TryParse(info.ProductVersion, out v) ||
                 (found != null && v != found)) throw new InvalidDataException("主程序和 CLI 的产品名或版本不匹配。");
             found = v;
         }
         return found;
     }
 
-    static HttpWebResponse Request(Uri uri, string method) {
+    static HttpWebResponse Request(Uri uri, string method, CancellationToken cancel) {
+        cancel.ThrowIfCancellationRequested();
         if (uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
             (uri.Host != "github.com" && uri.Host != "release-assets.githubusercontent.com" &&
              uri.Host != "objects.githubusercontent.com"))
@@ -52,7 +55,9 @@ internal sealed partial class ReleaseUpdater {
         req.Timeout = 20000;
         req.ReadWriteTimeout = 30000;
         req.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
-        try { return (HttpWebResponse)req.GetResponse(); }
+        try {
+            using (cancel.Register(req.Abort)) return (HttpWebResponse)req.GetResponse();
+        }
         catch (WebException ex) {
             if (ex.Response != null) ex.Response.Close();
             throw;
@@ -68,15 +73,17 @@ internal sealed partial class ReleaseUpdater {
     }
 
     // 从 GitHub 的 latest 重定向读取正式版本标签，用户不需要安装 GitHub CLI。
-    internal static Version Latest() {
-        using (var r = Request(new Uri(Releases + "latest"), "HEAD")) return ParseRelease(r.Headers["Location"]);
+    internal static Version Latest(CancellationToken cancel = default(CancellationToken)) {
+        using (var r = Request(new Uri(Releases + "latest"), "HEAD", cancel)) return ParseRelease(r.Headers["Location"]);
     }
 
-    void Download(Version version, string name, Stream output, int limit) {
+    void Download(Version version, string name, Stream output, int limit, CancellationToken cancel) {
         var url = new Uri(Releases + "download/v" + version + "/" + name);
         var timer = Stopwatch.StartNew();
         for (int i = 0; i < 5; i++) {
-            using (var r = Request(url, "GET")) {
+            using (var r = Request(url, "GET", cancel))
+            using (cancel.Register(r.Close)) {
+                cancel.ThrowIfCancellationRequested();
                 if ((int)r.StatusCode >= 300 && (int)r.StatusCode < 400 && r.Headers["Location"] != null) {
                     url = new Uri(url, r.Headers["Location"]);
                     continue;
@@ -87,6 +94,7 @@ internal sealed partial class ReleaseUpdater {
                     var buf = new byte[65536];
                     int count, total = 0, last = -1;
                     while ((count = input.Read(buf, 0, buf.Length)) > 0) {
+                        cancel.ThrowIfCancellationRequested();
                         total += count;
                         if (total > limit || timer.Elapsed.TotalMinutes > 10) throw new IOException("下载超过大小或时间限制。");
                         output.Write(buf, 0, count);
@@ -140,7 +148,7 @@ internal sealed partial class ReleaseUpdater {
     }
 
     // 先在暂存目录完成下载和校验。只有 Apply 会让旧进程退出并替换文件。
-    internal void Install(Version version) {
+    internal void Install(Version version, CancellationToken cancel = default(CancellationToken)) {
         if (version <= Current) throw new InvalidOperationException("只允许安装更新的正式版。");
         var stage = Path.Combine(root, "updates", "stage-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
@@ -148,13 +156,15 @@ internal sealed partial class ReleaseUpdater {
         try {
             using (var sums = new MemoryStream())
             using (var zip = new FileStream(zipPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)) {
-                Download(version, "SHA256SUMS.txt", sums, 8192);
-                Download(version, ArchiveName(version), zip, MaxZip);
+                Download(version, "SHA256SUMS.txt", sums, 8192, cancel);
+                Download(version, ArchiveName(version), zip, MaxZip, cancel);
+                cancel.ThrowIfCancellationRequested();
                 report("正在核对 SHA-256、文件清单和版本…");
                 zip.Position = 0;
                 Extract(zip, Encoding.ASCII.GetString(sums.ToArray()), stage, version);
             }
-            Apply(stage, version);
+            cancel.ThrowIfCancellationRequested();
+            Apply(stage, version, cancel);
         } finally {
             try {
                 foreach (string file in Files) File.Delete(Path.Combine(stage, file));

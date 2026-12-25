@@ -17,14 +17,14 @@ internal sealed class ScheduleRule {
     }
 }
 
-internal sealed class ScheduleReply {
+internal sealed class SettingsReply {
     public int reqId;
     public string error;
     public string[] times;
     public Dictionary<string, ScheduleRule> rules;
 }
 
-internal delegate Task<ScheduleReply> ScheduleRequest(string action, string key, ScheduleRule rule);
+internal delegate Task<SettingsReply> ScheduleRequest(string action, string key, ScheduleRule rule);
 
 internal sealed class ScheduleSheet : Sheet {
     static readonly string[] Modes = { "daily", "interval", "cron", "off" };

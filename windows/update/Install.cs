@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 internal sealed partial class ReleaseUpdater {
@@ -32,13 +33,15 @@ internal sealed partial class ReleaseUpdater {
     }
 
     // 在停止旧进程之前保存运行状态。安装成功和回滚都要恢复原先的暂停状态及窗口可见性。
-    internal void Apply(string stage, Version version) {
+    internal void Apply(string stage, Version version, CancellationToken cancel = default(CancellationToken)) {
         if (version <= Current || InstalledVersion(root) != Current || InstalledVersion(stage) != version)
             throw new IOException("安装目录或版本已变化，请重新检查更新。");
         var old = Command("status");
         if (old.busy || old.state == "starting" || old.state == "stopping" ||
             File.Exists(Path.Combine(root, "data", "pending.json")))
             throw new IOException("正在检测或保存配置，请稍后再更新。");
+        // 最后一个可取消点。开始停机后即使用户关窗，也必须完整执行替换、恢复或回滚。
+        cancel.ThrowIfCancellationRequested();
         var backup = Path.Combine(root, "updates", "backup-" + Current + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         Directory.CreateDirectory(backup);
         // 每替换成功一个文件就压栈，失败时按相反顺序恢复。没有动过的文件不参与回滚。
