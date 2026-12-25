@@ -47,7 +47,7 @@ internal sealed class MeterReport {
     public string activeSub, status;
     public bool paused;
     public MeterSummary summary;
-    public MeterTrendBin[] trend, trendDetail;
+    public MeterTrendBin[] trend;
     public MeterRankItem[] rankings;
     public MeterBudget[] budgets;
     public string[] subscriptions;
@@ -58,133 +58,154 @@ internal sealed class MeterAlert {
     public string key, level, title, body;
 }
 
-internal sealed class TrafficChart : Control {
+internal sealed partial class TrafficChart : Control {
     MeterTrendBin[] bins = new MeterTrendBin[0];
-    MeterTrendBin[] overview = new MeterTrendBin[0], detail;
-    int overviewStep, step, hoverIndex = -1;
-    long start, end;
-    double viewStart, span, dragStart;
-    int dragX;
-    bool dragging;
+    int step, hoverIndex = -1, wheelDelta;
     readonly ToolTip tip = new ToolTip { UseFading = false, UseAnimation = false };
     internal Action<string> TitleChanged;
-    bool Zoomed { get { return span < end - start; } }
+    internal Action RangeChanged, ResetRequested;
+    internal long FromSec, ToSec;
+    internal int RetentionDays = 90;
+    static readonly int[] Stops = { 15, 30, 60, 120, 240, 480, 720, 1440, 2880, 4320, 10080,
+        20160, 43200, 86400, 129600, 259200, 525600, 1051200, 1576800, 2628000, 5256000 };
 
     internal TrafficChart() {
         DoubleBuffered = true;
         ResizeRedraw = true;
+        Cursor = Cursors.Hand;
+        wheelEnd.Tick += (s, e) => EndPan();
         SetStyle(ControlStyles.StandardDoubleClick, true);
-        AccessibleName = "流量趋势，滚轮缩放，拖动平移，双击复位";
+        AccessibleName = "流量趋势，滚轮缩放时间范围，横滑或按住左键拖动，双击回到今天";
     }
 
-    internal void SetBins(MeterTrendBin[] data, int interval = 3600, MeterTrendBin[] samples = null) {
-        bool hovering = hoverIndex >= 0 && Visible && IsHandleCreated;
-        long first = data == null || data.Length == 0 ? 0 : data[0].ts;
-        bool keep = Zoomed && interval == overviewStep && first < end && first >= start && first - start < span;
-        overview = data ?? new MeterTrendBin[0];
-        overviewStep = Math.Max(1, interval);
-        detail = samples;
-        start = first;
-        end = overview.Length == 0 ? start : overview[overview.Length - 1].ts + overviewStep;
-        if (overviewStep == 86400 && overview.Length > 0) {
-            var last = DateTimeOffset.FromUnixTimeSeconds(overview[overview.Length - 1].ts).LocalDateTime;
-            end = new DateTimeOffset(last.Date.AddDays(1)).ToUnixTimeSeconds();
+    internal void SetBins(MeterTrendBin[] data, int interval = 3600) {
+        bool hovering = hoverIndex >= 0 && Visible && IsHandleCreated && !dragging && !wheelEnd.Enabled;
+        ClearHover();
+        pendingShift = 0;
+        bins = data ?? new MeterTrendBin[0];
+        step = Math.Max(1, interval);
+        if (TitleChanged != null) {
+            string unit = step == 86400 ? "每日" : step > 86400 ? "每 " + step / 86400 + " 天" :
+                step == 3600 ? "每小时" : step > 3600 ? "每 " + step / 3600 + " 小时" : "每 " + step / 60 + " 分钟";
+            TitleChanged("代理流量趋势 · " + unit);
         }
-        if (keep) SetView(viewStart, span);
-        else ResetView();
+        Invalidate();
         if (hovering) UpdateHover(PointToClient(Cursor.Position));
     }
 
-    internal void ResetView() {
-        SetView(start, end - start);
+    internal static DateTime Local(long ts) {
+        return DateTimeOffset.FromUnixTimeSeconds(ts).LocalDateTime;
     }
 
-    void SetView(double left, double length) {
-        span = Math.Min(end - start, length);
-        viewStart = Math.Max(start, Math.Min(end - span, left));
-        step = overviewStep;
-        if (Zoomed && detail != null) {
-            foreach (int candidate in new[]{300, 900, 1800, 3600, 21600}) {
-                if (candidate >= overviewStep) break;
-                if (span <= candidate * 32) { step = candidate; break; }
-            }
+    static long Seconds(DateTime time) {
+        return new DateTimeOffset(time).ToUnixTimeSeconds();
+    }
+
+    internal int SpanMinutes {
+        get {
+            DateTime first = Local(FromSec), last = Local(ToSec);
+            if (first.TimeOfDay == TimeSpan.Zero && last.TimeOfDay == TimeSpan.Zero)
+                return (last - first).Days * 1440;
+            return (int)((ToSec - FromSec) / 60);
         }
-        if (step == overviewStep) bins = overview;
-        else {
-            long first = start + (long)Math.Floor((viewStart - start) / step) * step;
-            int count = (int)Math.Ceiling((viewStart + span - first) / step);
-            bins = new MeterTrendBin[count];
-            for (int i = 0; i < count; i++) {
-                long ts = first + i * step;
-                bins[i] = new MeterTrendBin { ts = ts, label = LocalTime(ts, "HH:mm") };
-            }
-            foreach (var row in detail) {
-                if (row.ts < first || row.ts >= first + count * step) continue;
-                var bin = bins[(row.ts - first) / step];
-                bin.d += row.d;
-                bin.u += row.u;
-            }
+    }
+
+    void MoveWindow(double left, int minutes, bool pan = false) {
+        DateTime limit = DateTime.Today.AddDays(1);
+        DateTime earliest = limit.AddDays(-RetentionDays);
+        if (!pan) minutes = Math.Min(minutes, RetentionDays * 1440);
+        // At full zoom-out both edges used to be locked. Keep at least half
+        // a screen of the retention window visible while sliding past an edge.
+        if (pan && minutes >= 1440) {
+            earliest = earliest.AddMinutes(-minutes / 2);
+            limit = limit.AddMinutes(minutes / 2);
         }
-        if (TitleChanged != null) {
-            string unit = step == 86400 ? "每日" : step == 3600 ? "每小时" :
-                step > 3600 ? "每 " + step / 3600 + " 小时" : "每 " + step / 60 + " 分钟";
-            string title = Zoomed && step < 86400 ? LocalTime((long)viewStart, "MM-dd") : "代理流量趋势";
-            TitleChanged(title + " · " + unit);
+        long from, to;
+        if (minutes > 4 * 1440 || (!pan && minutes >= 1440)) {
+            DateTime date = Local((long)left).AddHours(12).Date;
+            int days = minutes / 1440;
+            if (date.AddDays(days) > limit) date = limit.Date.AddDays(-days);
+            if (date < earliest) date = earliest.AddHours(12).Date;
+            from = Seconds(date);
+            to = Seconds(date.AddDays(days));
+        } else {
+            long length = minutes * 60L;
+            from = Math.Max(Seconds(earliest), Math.Min(Seconds(limit) - length, (long)Math.Round(left / 300) * 300));
+            to = from + length;
         }
-        Cursor = Zoomed ? Cursors.Hand : Cursors.Default;
+        if (from == FromSec && to == ToSec) return;
+        pendingShift = pan ? pendingShift + FromSec - from : 0;
+        FromSec = from;
+        ToSec = to;
         ClearHover();
-        Invalidate();
-    }
-
-    static string LocalTime(long ts, string format) {
-        return DateTimeOffset.FromUnixTimeSeconds(ts).LocalDateTime.ToString(format);
+        if (RangeChanged != null) RangeChanged();
     }
 
     Rectangle Plot {
         get {
             int pad = Ui.Px(4);
-            if (overview.Length > 1)
-                pad = Math.Max(pad, (Ui.Px(40) * overview.Length - Width) / (2 * (overview.Length - 1)));
+            if (bins.Length > 1)
+                pad = Math.Max(pad, (Ui.Px(40) * bins.Length - Width) / (2 * (bins.Length - 1)));
             return new Rectangle(pad, Ui.Px(6), Width - 2 * pad, Height - Ui.Px(28));
         }
     }
 
     int Edge(Rectangle plot, int i) {
-        long time = i < bins.Length ? bins[i].ts : step == overviewStep ? end : bins[i-1].ts + step;
-        return plot.Left + (int)Math.Ceiling((time - viewStart) * plot.Width / span);
+        return plot.Left + Offset(plot) + (int)Math.Ceiling((double)i * plot.Width / bins.Length);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e) {
         var plot = Plot;
-        if (span <= 0 || plot.Width <= 0 || !ClientRectangle.Contains(e.Location) || (ModifierKeys & Keys.Control) != 0) {
+        if (ToSec <= FromSec || plot.Width <= 0 || !ClientRectangle.Contains(e.Location) || (ModifierKeys & Keys.Control) != 0) {
             base.OnMouseWheel(e);
             return;
         }
         var handled = e as HandledMouseEventArgs;
         if (handled != null) handled.Handled = true;
-        if ((ModifierKeys & Keys.Shift) != 0 && Zoomed) {
-            SetView(viewStart - span * e.Delta / 600.0, span);
-            UpdateHover(e.Location);
+        wheelDelta += e.Delta;
+        int ticks = wheelDelta / SystemInformation.MouseWheelScrollDelta;
+        wheelDelta %= SystemInformation.MouseWheelScrollDelta;
+        if (ticks == 0) return;
+        if (Capture) Capture = false;
+        int minutes = SpanMinutes;
+        if ((ModifierKeys & Keys.Shift) != 0) {
+            double amount = Math.Max(Math.Min(step, minutes * 60 / 3), minutes * 6.0);
+            Pan(-ticks * amount);
+            EndPan();
             return;
         }
+        EndPan();
+        int next = minutes;
+        for (int i = 0; i < Math.Abs(ticks); i++) {
+            int choice = ticks > 0 ? Array.FindLast(Stops, n => n < next) : Array.Find(Stops, n => n > next);
+            if (choice == 0) break;
+            next = Math.Min(choice, RetentionDays * 1440);
+        }
+        if (minutes == next) return;
         double anchor = Math.Max(0, Math.Min(1, (e.X - plot.Left) / (double)plot.Width));
-        double minimum = 3 * (detail == null ? overviewStep : 300);
-        double next = Math.Min(end - start, Math.Max(minimum, span * Math.Pow(1.5, -e.Delta / 120.0)));
-        if (next >= end - start - 0.001) next = end - start;
-        if (next == span) return;
-        dragging = Capture = false;
-        SetView(viewStart + anchor * (span - next), next);
-        UpdateHover(e.Location);
+        MoveWindow(FromSec + anchor * (ToSec - FromSec - next * 60L), next);
     }
 
     protected override void OnMouseDown(MouseEventArgs e) {
         base.OnMouseDown(e);
-        if (e.Button != MouseButtons.Left || !Zoomed) return;
+        if (e.Button != MouseButtons.Left || touchId != 0) return;
         ClearHover();
-        if (e.Clicks == 2) { Capture = false; ResetView(); return; }
-        dragX = e.X;
-        dragStart = viewStart;
-        dragging = Capture = true;
+        if (e.Clicks == 2) {
+            Capture = false;
+            if (ResetRequested != null) ResetRequested();
+            return;
+        }
+        BeginPan(e.X);
+        Capture = true;
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e) {
+        if (dragging && touchId == 0 && e.Button == MouseButtons.Left) {
+            DragTo(e.X);
+            EndPan();
+            Capture = false;
+        }
+        base.OnMouseUp(e);
     }
 
     void ClearHover() {
@@ -205,23 +226,25 @@ internal sealed class TrafficChart : Control {
         Invalidate();
         var b = bins[index];
         int center = (Edge(plot, index) + Edge(plot, index + 1)) / 2;
-        string label = Zoomed && step < 86400 ? LocalTime(b.ts, "MM-dd HH:mm") : b.label;
-        tip.Show(label + "   ↓ " + Theme.FormatBytes(b.d) + "   ↑ " + Theme.FormatBytes(b.u),
+        string label = Local(b.ts).ToString(step < 86400 ? "MM-dd HH:mm" : "yyyy-MM-dd");
+        if (step > 86400) {
+            long until = index + 1 < bins.Length ? bins[index + 1].ts : ToSec;
+            if (until > b.ts) label += " 至 " + Local(until - 1).ToString("MM-dd");
+        }
+        string outside = ToSec > FromSec && b.d == 0 && b.u == 0 ? OutsideLabel(b.ts) : null;
+        tip.Show(label + "   " + (outside ?? ("↓ " + Theme.FormatBytes(b.d) + "   ↑ " + Theme.FormatBytes(b.u))),
             this, center + Ui.Px(8), Math.Max(0, point.Y - Ui.Px(24)), 4000);
     }
 
     protected override void OnMouseMove(MouseEventArgs e) {
         base.OnMouseMove(e);
-        if (dragging && Capture && Plot.Width > 0) {
-            SetView(dragStart - (e.X - dragX) * span / Plot.Width, span);
-            return;
-        }
-        UpdateHover(e.Location);
+        if (dragging && touchId == 0 && Capture) DragTo(e.X);
+        else if (!dragging && !wheelEnd.Enabled && pendingShift == 0) UpdateHover(e.Location);
     }
 
     protected override void OnMouseCaptureChanged(EventArgs e) {
         base.OnMouseCaptureChanged(e);
-        if (!Capture) dragging = false;
+        if (!Capture && dragging && touchId == 0) EndPan();
     }
 
     protected override void OnMouseLeave(EventArgs e) {
@@ -247,29 +270,28 @@ internal sealed class TrafficChart : Control {
             int mid = plot.Top + plot.Height / 2;
             g.DrawLine(pen, plot.Left, mid, plot.Right, mid);
         }
+        PaintMargins(g, plot);
         if (bins.Length == 0) {
             Ui.Text(g, "暂无趋势数据", Theme.Small, plot, Theme.Quiet, StringAlignment.Center);
             return;
         }
 
-        int first = 0, last = bins.Length - 1;
-        while (first < last && Edge(plot, first + 1) <= plot.Left) first++;
-        while (last > first && Edge(plot, last) >= plot.Right) last--;
+        int last = bins.Length - 1;
         long max = 1;
-        for (int i = first; i <= last; i++) max = Math.Max(max, bins[i].d + bins[i].u);
-        int barWidth = Math.Max(1, Math.Min(Ui.Px(Zoomed ? 48 : 24), (int)Math.Round(0.62 * plot.Width * step / span)));
+        for (int i = 0; i <= last; i++) max = Math.Max(max, bins[i].d + bins[i].u);
+        int barWidth = Math.Max(1, Math.Min(Ui.Px(bins.Length < 16 ? 48 : 24), (int)Math.Round(0.62 * plot.Width / bins.Length)));
         int min = Math.Min(Ui.Px(2), plot.Height / 2);
-        int labelLeft = -1, labelRight = -1;
         using (var down = new SolidBrush(Theme.DownloadBar))
         using (var up = new SolidBrush(Theme.UploadBar))
         using (var divider = new SolidBrush(Theme.Paper))
         using (var hover = new SolidBrush(Theme.Sand)) {
             var saved = g.Save();
             g.SetClip(plot, CombineMode.Intersect);
-            for (int i = first; i <= last; i++) {
+            for (int i = 0; i <= last; i++) {
                 int left = Edge(plot, i), right = Edge(plot, i + 1);
-                if (i == hoverIndex) g.FillRectangle(hover, left, plot.Top, right - left, plot.Height);
                 var b = bins[i];
+                if (i == hoverIndex && (ToSec <= FromSec || OutsideLabel(b.ts) == null))
+                    g.FillRectangle(hover, left, plot.Top, right - left, plot.Height);
                 int x = (left + right - barWidth) / 2;
                 int minDown = b.d > 0 ? min : 0, minUp = b.u > 0 ? min : 0;
                 int total = Math.Max(minDown + minUp, (int)Math.Round((double)(b.d + b.u) / max * plot.Height));
@@ -281,47 +303,43 @@ internal sealed class TrafficChart : Control {
                 // Overlay the shared edge without shifting the stack or hiding tiny segments.
                 int seam = Math.Min(Ui.Px(1), Math.Min(upHeight, downHeight) - 1);
                 if (seam > 0) g.FillRectangle(divider, x, join - seam / 2, barWidth, seam);
-
-                int center = (left + right) / 2;
-                if (center >= Ui.Px(19) && center <= Width - Ui.Px(19)) {
-                    if (labelLeft < 0) labelLeft = i;
-                    labelRight = i;
-                }
             }
             g.Restore(saved);
         }
-        if (labelLeft < 0) return;
-        int middle = (labelLeft + labelRight + 1) / 2;
-        DrawLabel(g, plot, labelLeft);
-        if (middle < labelRight && (middle - labelLeft) * (double)step * plot.Width / span >= Ui.Px(45) &&
-            (labelRight - middle) * (double)step * plot.Width / span >= Ui.Px(45)) DrawLabel(g, plot, middle);
-        if (labelRight > labelLeft) DrawLabel(g, plot, labelRight);
+        int labelWidth = Ui.Px(bins[0].label != null && bins[0].label.Length > 5 ? 86 : 40);
+        DrawLabel(g, plot, 0, labelWidth);
+        if (last >= 2 && Width >= 3 * labelWidth + Ui.Px(24)) DrawLabel(g, plot, bins.Length / 2, labelWidth);
+        if (last > 0 && Width >= 2 * labelWidth + Ui.Px(8)) DrawLabel(g, plot, last, labelWidth);
     }
 
-    void DrawLabel(Graphics g, Rectangle plot, int i) {
+    void DrawLabel(Graphics g, Rectangle plot, int i, int width) {
         int center = (Edge(plot, i) + Edge(plot, i + 1)) / 2;
-        var label = new Rectangle(center - Ui.Px(20), plot.Bottom + Ui.Px(3), Ui.Px(40), Ui.Px(17));
+        if (center < 0 || center > Width) return;
+        int x = Math.Max(0, Math.Min(Width - width, center - width / 2));
+        var label = new Rectangle(x, plot.Bottom + Ui.Px(3), width, Ui.Px(17));
         Ui.Text(g, bins[i].label, Theme.Tiny, label, Theme.Quiet, StringAlignment.Center);
     }
 
     protected override void Dispose(bool disposing) {
-        if (disposing) tip.Dispose();
+        if (disposing) { wheelEnd.Dispose(); tip.Dispose(); }
         base.Dispose(disposing);
     }
 }
 
 internal sealed class TrafficPanel : Panel {
     readonly PaperSelect subSelect, rangeSelect;
-    readonly SegmentedBar rangeBar;
+    readonly Timer rangeTimer = new Timer { Interval = 75 };
     readonly DateTimePicker fromPicker = new DateTimePicker(), toPicker = new DateTimePicker();
     readonly Label dateSep;
-    readonly PaperButton themeBtn, autoBtn, refreshBtn, csvBtn, settingsBtn;
+    readonly PaperButton autoBtn, refreshBtn, csvBtn, settingsBtn;
     readonly PaperButton[] dimBtns;
     readonly FlowLayoutPanel filterChips = new FlowLayoutPanel();
     readonly Label rankMeta, trendTitle, trendFooter, budgetTitle;
     readonly TrafficChart chart = new TrafficChart();
     readonly Panel budgetBox = new Panel();
-    readonly DataGridView grid = new DataGridView();
+    readonly Panel budgetClip = new Panel();
+    readonly PaperScrollBar budgetScroll;
+    readonly PaperGrid grid = new PaperGrid();
     readonly Timer autoTimer = new Timer();
 
     readonly string[] rangeKeys = { "hour", "today", "yesterday", "week", "month", "this_month", "custom" };
@@ -338,7 +356,17 @@ internal sealed class TrafficPanel : Panel {
     bool autoRefresh = true;
     int hoverRow = -1;
     bool resetRanking;
+    internal int HeaderInset { get; private set; }
+
+    internal void PlaceLedger(int x, int y, int w, int h, bool withTitle) {
+        int oldInset = HeaderInset;
+        Size oldSize = Size;
+        HeaderInset = withTitle ? 134 : 0;
+        this.Place(x,y,w,h);
+        if (oldSize == Size && oldInset != HeaderInset) Arrange();
+    }
     int metricTop, splitY, splitH, chartWidth;
+    string trendTotals = "", trendPeak = "";
     bool compact, summaryOnly;
 
     MeterReport report;
@@ -347,7 +375,6 @@ internal sealed class TrafficPanel : Panel {
     internal Action<Dictionary<string, object>> OnQuery;
     internal Action<string, Dictionary<string, object>> OnExportCsv;
     internal Action OnOpenSettings;
-    internal Action<bool> OnToggleTheme;
     internal Action<bool> OnToggleAutoRefresh;
 
     void ChangeQuery() {
@@ -370,11 +397,12 @@ internal sealed class TrafficPanel : Panel {
             ChangeQuery();
         };
 
-        rangeBar = new SegmentedBar(this, rangeKeys, rangeLabels, 1);
-        rangeBar.SelectionChanged = SelectRange;
         rangeSelect = new PaperSelect(this, "时间范围");
         rangeSelect.SetItems(rangeLabels, rangeLabels[1]);
-        rangeSelect.SelectionChanged = label => rangeBar.SelectRange(Array.IndexOf(rangeLabels, label));
+        rangeSelect.SelectionChanged = label => SelectRange(rangeKeys[Array.IndexOf(rangeLabels, label)]);
+        rangeTimer.Tick += (s, e) => RequestQuery();
+        chart.RangeChanged = Navigate;
+        chart.ResetRequested = () => SelectRange("today");
 
         fromPicker.Format = DateTimePickerFormat.Short;
         toPicker.Format = DateTimePickerFormat.Short;
@@ -383,18 +411,14 @@ internal sealed class TrafficPanel : Panel {
         fromPicker.Value = DateTime.Today;
         toPicker.Value = DateTime.Today;
         fromPicker.Visible = toPicker.Visible = false;
-        fromPicker.ValueChanged += (s, e) => { if (selectedRange == "custom") { chart.ResetView(); ChangeQuery(); } };
-        toPicker.ValueChanged += (s, e) => { if (selectedRange == "custom") { chart.ResetView(); ChangeQuery(); } };
+        fromPicker.ValueChanged += (s, e) => { if (selectedRange == "custom") ChangeQuery(); };
+        toPicker.ValueChanged += (s, e) => { if (selectedRange == "custom") ChangeQuery(); };
         Controls.Add(fromPicker);
         Controls.Add(toPicker);
         dateSep = Theme.Label(this, "至", Theme.Small, Theme.Quiet);
         dateSep.TextAlign = ContentAlignment.MiddleCenter;
         dateSep.Visible = false;
 
-        themeBtn = new PaperButton(this, "深色", "plain", "moon", () => {
-            if (OnToggleTheme != null) OnToggleTheme(!Theme.Dark);
-        });
-        themeBtn.Font = Theme.Small;
         autoBtn = new PaperButton(this, "自动", "outline", "", () => {
             autoRefresh = !autoRefresh;
             autoBtn.Active = autoRefresh;
@@ -403,9 +427,9 @@ internal sealed class TrafficPanel : Panel {
         });
         autoBtn.Font = Theme.Small;
         autoBtn.Active = true;
-        refreshBtn = new PaperButton(this, "刷新", "plain", "", RequestQuery);
+        refreshBtn = new PaperButton(this, "刷新", "plain", "scan", RequestQuery);
         refreshBtn.Font = Theme.Small;
-        csvBtn = new PaperButton(this, "导出", "plain", "", ExportCsvClick);
+        csvBtn = new PaperButton(this, "导出", "plain", "export", ExportCsvClick);
         csvBtn.Font = Theme.Small;
         settingsBtn = new PaperButton(this, "预算设置", "outline", "", () => {
             if (OnOpenSettings != null) OnOpenSettings();
@@ -415,15 +439,24 @@ internal sealed class TrafficPanel : Panel {
         trendTitle = Theme.Label(this, "代理流量趋势", Theme.Medium, Theme.Ink);
         trendFooter = Theme.Label(this, "直连(不计入): —  ·  未归属: —", Theme.Tiny, Theme.Quiet);
         chart.TitleChanged = title => trendTitle.Text = title;
-        trendTitle.Click += (s, e) => chart.ResetView();
-        trendTitle.AccessibleDescription = "滚轮缩放趋势图，拖动平移，单击标题复位";
+        trendTitle.Click += (s, e) => SelectRange("today");
+        trendTitle.AccessibleDescription = "滚轮缩放，触控板双指横滑、触屏滑动或按住鼠标左键平移，单击标题复位";
         trendTitle.Cursor = Cursors.Hand;
         Controls.Add(chart);
 
         budgetTitle = Theme.Label(this, "订阅预算与预测", Theme.Medium, Theme.Ink);
         budgetBox.AutoScroll = true;
         budgetBox.BackColor = Theme.Paper;
-        Controls.Add(budgetBox);
+        // Clip the native non-client gutter, retaining AutoScroll for touch and wheel input.
+        budgetClip.Controls.Add(budgetBox);
+        Controls.Add(budgetClip);
+        budgetScroll = new PaperScrollBar("订阅预算滚动", value => {
+            budgetBox.AutoScrollPosition = new Point(0, value);
+            SyncBudgetScroll();
+        }) { LineSize = Ui.Px(16) };
+        Controls.Add(budgetScroll);
+        budgetBox.Scroll += (s,e) => SyncBudgetScroll();
+        budgetBox.MouseWheel += (s,e) => SyncBudgetScroll();
 
         dimBtns = new PaperButton[dimKeys.Length];
         for (int i = 0; i < dimKeys.Length; i++) {
@@ -471,8 +504,6 @@ internal sealed class TrafficPanel : Panel {
         grid.MultiSelect = false;
         grid.AllowUserToResizeRows = grid.AllowUserToResizeColumns = grid.AllowUserToAddRows = grid.AllowUserToDeleteRows = false;
         grid.EnableHeadersVisualStyles = false;
-        grid.ScrollBars = ScrollBars.Vertical;
-        typeof(DataGridView).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(grid, true, null);
 
         AddCol("rank", "#", 40, true, DataGridViewContentAlignment.MiddleCenter);
         AddCol("name", "应用", 220, false, DataGridViewContentAlignment.MiddleLeft);
@@ -538,7 +569,7 @@ internal sealed class TrafficPanel : Panel {
         grid.CellPainting += (s, e) => {
             bool share = e.RowIndex >= 0 && e.ColumnIndex == 6 && report != null &&
                 report.rankings != null && e.RowIndex < report.rankings.Length;
-            Theme.PaintCell(e, !share, e.RowIndex < 0 ? Theme.SectionRule : Theme.RowRule);
+            Theme.PaintCell(e, !share, e.RowIndex < 0 ? Theme.Line : Theme.RowRule);
             if (!share) return;
             var item = report.rankings[e.RowIndex];
             string pctText = (item.share * 100).ToString("0.0") + "%";
@@ -550,7 +581,7 @@ internal sealed class TrafficPanel : Panel {
             int barX = r.Left + 68, barW = Math.Max(20, r.Width - 78), barY = r.Top + (r.Height - 5) / 2;
             Theme.Box(e.Graphics, new Rectangle(barX, barY, barW, 5), 2, Theme.RowRule, Theme.RowRule);
             int fillW = Math.Max(item.share > 0 ? 3 : 0, (int)(barW * Math.Min(1.0, item.share)));
-            if (fillW > 0) Theme.Box(e.Graphics, new Rectangle(barX, barY, fillW, 5), 2, Theme.Clay, Theme.Clay);
+            if (fillW > 0) Theme.Box(e.Graphics, new Rectangle(barX, barY, fillW, 5), 2, Theme.Primary, Theme.Primary);
             e.Graphics.Restore(saved);
         };
     }
@@ -566,10 +597,45 @@ internal sealed class TrafficPanel : Panel {
         grid.Columns.Add(c);
     }
 
+    void Navigate() {
+        bool entering = selectedRange != "view";
+        selectedRange = "view";
+        if (entering) {
+            fromPicker.Visible = toPicker.Visible = dateSep.Visible = false;
+            Arrange();
+        }
+        UpdateRangeLabel();
+        resetRanking = true;
+        if (!rangeTimer.Enabled) rangeTimer.Start();
+    }
+
+    void UpdateRangeLabel() {
+        string label;
+        if (selectedRange != "view") {
+            label = rangeLabels[Array.IndexOf(rangeKeys, selectedRange)];
+        } else {
+            int minutes = chart.SpanMinutes;
+            DateTime a = TrafficChart.Local(chart.FromSec), b = TrafficChart.Local(chart.ToSec);
+            string duration = minutes >= 1440 ? minutes / 1440 + " 天" :
+                minutes >= 60 ? minutes / 60 + " 小时" : minutes + " 分钟";
+            string dates;
+            if (minutes >= 1440 && a.TimeOfDay == TimeSpan.Zero && b.TimeOfDay == TimeSpan.Zero) {
+                var last = b.AddDays(-1);
+                string pattern = a.Year == last.Year && a.Year == DateTime.Today.Year ? "MM-dd" : "yyyy-MM-dd";
+                dates = a.ToString(pattern) + (a == last ? "" : " 至 " + last.ToString(pattern));
+            } else {
+                dates = a.ToString("MM-dd HH:mm") + " 至 " + b.ToString(a.Date == b.Date ? "HH:mm" : "MM-dd HH:mm");
+            }
+            label = duration + "  ·  " + dates;
+            rangeSelect.AccessibleName = "时间范围，" + label;
+            if (TextRenderer.MeasureText(label, Theme.Small).Width > rangeSelect.Width - Ui.Px(34)) label = duration;
+        }
+        rangeSelect.SelectedValue = label;
+        if (selectedRange != "view") rangeSelect.AccessibleName = "时间范围，" + label;
+    }
+
     void SelectRange(string rk) {
-        chart.ResetView();
         selectedRange = rk;
-        rangeSelect.SelectedValue = rangeLabels[Array.IndexOf(rangeKeys, rk)];
         bool custom = rk == "custom";
         fromPicker.Visible = toPicker.Visible = dateSep.Visible = custom;
         Arrange();
@@ -633,8 +699,12 @@ internal sealed class TrafficPanel : Panel {
             if (end <= start) end = start.AddDays(1);
         }
         var p = new Dictionary<string, object>();
-        p["fromSec"] = new DateTimeOffset(start).ToUnixTimeSeconds();
-        p["toSec"] = new DateTimeOffset(end).ToUnixTimeSeconds();
+        if (selectedRange != "view") {
+            chart.FromSec = new DateTimeOffset(start).ToUnixTimeSeconds();
+            chart.ToSec = new DateTimeOffset(end).ToUnixTimeSeconds();
+        }
+        p["fromSec"] = chart.FromSec;
+        p["toSec"] = chart.ToSec;
         p["sub"] = selectedSub;
         p["dim"] = selectedDim;
         p["sortBy"] = sortBy;
@@ -644,10 +714,9 @@ internal sealed class TrafficPanel : Panel {
     }
 
     internal void RequestQuery() {
-        if (OnQuery == null) return;
+        rangeTimer.Stop();
         var query = BuildQueryParams();
-        query["withTrendDetail"] = true;
-        OnQuery(query);
+        if (OnQuery != null) OnQuery(query);
     }
 
     void ExportCsvClick() {
@@ -674,7 +743,7 @@ internal sealed class TrafficPanel : Panel {
     }
 
     internal void ApplyReport(MeterReport data) {
-        if (data == null) return;
+        if (data == null || rangeTimer.Enabled) return;
         report = data;
         liveDownSpeed = data.downSpeed;
         liveUpSpeed = data.upSpeed;
@@ -689,7 +758,8 @@ internal sealed class TrafficPanel : Panel {
         }
         subSelect.SetItems(subNames, subNames.Contains(selectedSub) ? selectedSub : "");
 
-        chart.SetBins(data.trend, data.step, data.trendDetail);
+        if (data.settings != null) chart.RetentionDays = Math.Max(7, Math.Min(3650, data.settings.retentionDays));
+        chart.SetBins(data.trend, data.step);
         var sum = data.summary ?? new MeterSummary();
         long peakVal = 0;
         string peakLbl = "";
@@ -698,9 +768,10 @@ internal sealed class TrafficPanel : Panel {
                 if (b.d + b.u > peakVal) { peakVal = b.d + b.u; peakLbl = b.label; }
             }
         }
-        trendFooter.Text = "直连(不计入) " + Theme.FormatBytes(sum.directTotal) +
-            "   ·   未归属 " + Theme.FormatBytes(sum.unassignedTotal) +
-            (peakVal > 0 ? "   ·   全段峰值 " + peakLbl + " (" + Theme.FormatBytes(peakVal) + ")" : "");
+        trendTotals = "直连(不计入) " + Theme.FormatBytes(sum.directTotal) +
+            "  ·  未归属 " + Theme.FormatBytes(sum.unassignedTotal);
+        trendPeak = peakVal > 0 ? "峰值 " + peakLbl + " (" + Theme.FormatBytes(peakVal) + ")" : "";
+        LayoutTrend();
 
         RenderBudgets(data.budgets);
 
@@ -711,7 +782,7 @@ internal sealed class TrafficPanel : Panel {
         string selected = resetRanking || grid.SelectedRows.Count == 0 ? null : grid.SelectedRows[0].Tag as string;
         int column = grid.CurrentCell == null ? 1 : grid.CurrentCell.ColumnIndex;
         int restore = -1, pick = -1;
-        grid.SuspendLayout();
+        grid.BeginRows();
         grid.Rows.Clear();
         for (int i = 0; i < list.Length; i++) {
             var it = list[i];
@@ -735,7 +806,7 @@ internal sealed class TrafficPanel : Panel {
         }
         if (pick >= 0) grid.CurrentCell = grid.Rows[pick].Cells[grid.Columns[column].Visible ? column : 1];
         else grid.ClearSelection();
-        grid.ResumeLayout();
+        grid.EndRows();
         if (grid.Visible && list.Length > 0 && grid.Height > grid.ColumnHeadersHeight) {
             int fallback = resetRanking ? 0 : Math.Max(0, Math.Min(first, list.Length - 1));
             grid.FirstDisplayedScrollingRowIndex = restore >= 0 ? restore : fallback;
@@ -784,6 +855,10 @@ internal sealed class TrafficPanel : Panel {
         return lines;
     }
 
+    void SyncBudgetScroll() {
+        budgetScroll.Sync(-budgetBox.AutoScrollPosition.Y, budgetBox.DisplayRectangle.Height, budgetBox.ClientSize.Height);
+    }
+
     void RenderBudgets(MeterBudget[] budgets) {
         int scroll = -budgetBox.AutoScrollPosition.Y;
         budgetBox.SuspendLayout();
@@ -791,12 +866,13 @@ internal sealed class TrafficPanel : Panel {
         while (budgetBox.Controls.Count > 0) budgetBox.Controls[0].Dispose();
         if (budgets == null || budgets.Length == 0) {
             var empty = Theme.Label(budgetBox, "暂无订阅额度信息", Theme.Small, Theme.Quiet);
-            empty.Place(2, 10, Math.Max(120, Ui.Dip(budgetBox.ClientSize.Width) - 12), 24);
+            empty.Place(2, 10, Math.Max(120, Ui.Dip(budgetClip.Width) - 12), 24);
             budgetBox.ResumeLayout();
+            SyncBudgetScroll();
             return;
         }
         int y = 0;
-        int w = Math.Max(180, Ui.Dip(budgetBox.Width - SystemInformation.VerticalScrollBarWidth) - 3);
+        int w = Math.Max(1, Ui.Dip(budgetClip.Width) - 3);
         for (int i = 0; i < budgets.Length; i++) {
             var item = budgets[i];
             bool last = i == budgets.Length - 1;
@@ -849,13 +925,12 @@ internal sealed class TrafficPanel : Panel {
         }
         budgetBox.ResumeLayout();
         if (scroll > 0) budgetBox.AutoScrollPosition = new Point(0, scroll);
+        SyncBudgetScroll();
     }
 
     internal void ApplyTheme() {
         BackColor = Theme.Paper;
         ForeColor = Theme.Ink;
-        themeBtn.Text = Theme.Dark ? "浅色" : "深色";
-        themeBtn.Glyph = Theme.Dark ? "sun" : "moon";
         trendTitle.ForeColor = Theme.Ink;
         trendFooter.ForeColor = Theme.Quiet;
         budgetTitle.ForeColor = Theme.Ink;
@@ -871,16 +946,25 @@ internal sealed class TrafficPanel : Panel {
         grid.DefaultCellStyle.SelectionBackColor = Theme.Warm;
         grid.DefaultCellStyle.SelectionForeColor = Theme.Ink;
         grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.Sand;
-        grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Ink;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Quiet;
         grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Sand;
-        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Theme.Ink;
+        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Theme.Quiet;
         grid.ColumnHeadersDefaultCellStyle.Font = Theme.Small;
 
         if (report != null) RenderBudgets(report.budgets);
         Invalidate(true);
     }
 
-    static bool WrapToolbar(int width) { return width < 786; }
+    void LayoutTrend() {
+        if (chartWidth <= 0) return;
+        string text = trendTotals + (trendPeak.Length == 0 ? "" : "  ·  " + trendPeak);
+        bool wrap = !compact && trendPeak.Length > 0 && TextRenderer.MeasureText(text, trendFooter.Font).Width > Ui.Px(chartWidth);
+        int footerH = wrap ? 36 : 18;
+        trendFooter.Visible = !compact;
+        trendFooter.Text = wrap ? trendTotals + "\r\n" + trendPeak : text;
+        trendFooter.Place(0, splitY + splitH - footerH, chartWidth, footerH);
+        chart.Place(0, splitY + 24, chartWidth, splitH - (compact ? 24 : 28 + footerH));
+    }
 
     void Arrange() {
         int w = Ui.Dip(ClientSize.Width), h = Ui.Dip(ClientSize.Height);
@@ -889,24 +973,20 @@ internal sealed class TrafficPanel : Panel {
 
         // Row 1: Clean toolbar (y = 2..32)
         int subW = Math.Min(156, Math.Max(104, w / 7));
-        subSelect.Place(0, 2, subW, 30);
+        subSelect.Place(HeaderInset, 2, subW, 30);
 
         int rightX = w;
         settingsBtn.Place(rightX - 76, 2, 76, 30); rightX -= 80;
-        csvBtn.Place(rightX - 46, 2, 46, 30); rightX -= 50;
-        refreshBtn.Place(rightX - 46, 2, 46, 30); rightX -= 50;
+        csvBtn.Place(rightX - 68, 2, 68, 30); rightX -= 72;
+        refreshBtn.Place(rightX - 68, 2, 68, 30); rightX -= 72;
         autoBtn.Place(rightX - 48, 2, 48, 30); rightX -= 52;
-        themeBtn.Place(rightX - 60, 2, 60, 30); rightX -= 66;
 
-        int barX = subW + 10;
-        bool dropdown = WrapToolbar(w) && h < 420;
-        bool wrap = WrapToolbar(w) && !dropdown;
-        rangeBar.Visible = !dropdown;
-        rangeSelect.Visible = dropdown;
-        if (dropdown) rangeSelect.Place(barX, 2, Math.Min(128, rightX - barX - 6), 30);
-        rangeBar.Place(wrap ? 0 : barX, wrap ? 40 : 2, wrap ? w : Math.Min(392, rightX - barX), 30);
-
-        int topY = wrap ? 78 : 40;
+        int barX = HeaderInset + subW + 10;
+        int available = rightX - barX - 6;
+        int rangeWidth = selectedRange == "view" ? 286 : 108;
+        rangeSelect.Place(barX, 2, Math.Min(rangeWidth, available), 30);
+        UpdateRangeLabel();
+        int topY = h > 450 ? 56 : 40;
         if (selectedRange == "custom") {
             fromPicker.Place(0, topY, 118, 24);
             dateSep.Place(120, topY, 22, 24);
@@ -919,24 +999,25 @@ internal sealed class TrafficPanel : Panel {
         compact = h - topY - chipHeight < 350;
         // At the shortest sizes keep the total next to the ranking and both live panels in view.
         summaryOnly = h - topY - chipHeight < 246;
-        splitY = topY + (summaryOnly ? 0 : compact ? 52 : 78);
+        splitY = topY + (summaryOnly ? 0 : compact ? 52 : h > 450 ? 92 : 78);
         int remaining = h - splitY - chipHeight;
         splitH = compact ? Math.Max(summaryOnly ? 66 : 76, Math.Min(112, remaining - 130))
-                         : Math.Max(124, Math.Min(184, remaining * 36 / 100));
+                         : Math.Max(124, Math.Min(220, remaining * 39 / 100));
         int leftW = chartWidth = Math.Max(246, (w - 28) * (w < 670 ? 52 : 58) / 100);
         int rightX0 = leftW + 28;
         int rightW = Math.Max(180, w - rightX0);
 
         trendTitle.Place(0, splitY, Math.Max(120, leftW - 104), 22);
-        chart.Place(0, splitY + 24, leftW, splitH - (compact ? 24 : 46));
-        trendFooter.Visible = !compact;
-        trendFooter.Place(0, splitY + splitH - 18, leftW, 18);
+        LayoutTrend();
 
         budgetTitle.Place(rightX0, splitY, rightW, 22);
-        budgetBox.Place(rightX0, splitY + 24, rightW, splitH - 24);
+        int gutter = SystemInformation.VerticalScrollBarWidth;
+        budgetClip.SetBounds(Ui.Px(rightX0), Ui.Px(splitY + 24), Ui.Px(rightW) - gutter, Ui.Px(splitH - 24));
+        budgetBox.Size = new Size(budgetClip.Width + gutter, budgetClip.Height);
+        budgetScroll.SetBounds(budgetClip.Right, budgetClip.Top, gutter, budgetClip.Height);
 
         // Row 4: Dimension tabs + chips + ranking table
-        int rankY = splitY + splitH + (compact ? 6 : 12);
+        int rankY = splitY + splitH + (compact ? 6 : h > 450 ? 22 : 12);
         int dx = 0;
         for (int i = 0; i < dimBtns.Length; i++) {
             int bw = dimLabels[i].Length >= 3 ? 64 : 52;
@@ -996,25 +1077,26 @@ internal sealed class TrafficPanel : Panel {
         int legY = splitY + 3;
         using (var db = new SolidBrush(Theme.DownloadBar))
         using (var ub = new SolidBrush(Theme.UploadBar)) {
-            g.FillRectangle(db, leftW - 96, legY + 4, 9, 9);
+            g.FillEllipse(db, leftW - 96, legY + 4, 9, 9);
             Ui.Caption(g, "下载", Theme.Tiny, new Rectangle(leftW - 83, legY, 34, 18), Theme.Ink);
-            g.FillRectangle(ub, leftW - 48, legY + 4, 9, 9);
+            g.FillEllipse(ub, leftW - 48, legY + 4, 9, 9);
             Ui.Caption(g, "上传", Theme.Tiny, new Rectangle(leftW - 35, legY, 34, 18), Theme.Ink);
         }
 
         g.SmoothingMode = SmoothingMode.None;
-        using (var pen = new Pen(Theme.SectionRule)) {
+        using (var pen = new Pen(Theme.Line, 1f / Ui.Scale)) {
             if (!summaryOnly) {
                 for (int i = 1; i < 4; i++) {
                     g.DrawLine(pen, colW * i, topY + 8, colW * i, topY + stripH - 8);
                 }
                 // Bottom hairline under metric strip
-                g.DrawLine(pen, 0, topY + stripH + 4, w, topY + stripH + 4);
+                int divider = (topY + stripH + splitY) / 2;
+                g.DrawLine(pen, 0, divider, w, divider);
             }
             // Vertical hairline between trend chart and subscription budgets
             g.DrawLine(pen, leftW + 14, splitY + 4, leftW + 14, splitY + splitH - 4);
             // Bottom hairline under split section
-            int ruleY = splitY + splitH + (compact ? 3 : 6);
+            int ruleY = splitY + splitH + (compact ? 3 : Ui.Dip(Height) > 450 ? 11 : 6);
             g.DrawLine(pen, 0, ruleY, w, ruleY);
         }
     }
@@ -1027,7 +1109,7 @@ internal sealed class TrafficPanel : Panel {
     }
 
     protected override void Dispose(bool disposing) {
-        if (disposing) autoTimer.Dispose();
+        if (disposing) { autoTimer.Dispose(); rangeTimer.Dispose(); }
         base.Dispose(disposing);
     }
 }

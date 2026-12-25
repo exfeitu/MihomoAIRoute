@@ -120,20 +120,18 @@ test("standalone JS is idempotent, scoped and pinned to endpoints", () => {
   assert.deepEqual(empty["proxy-groups"].at(-2).proxies, ["REJECT"]);
   assert.ok(!empty.rules.includes("DOMAIN-SUFFIX,google.com,Gemini·自动切换"));
 });
-test("new nodes, removal, six-hour and 03:00 scheduling", () => {
+test("new nodes, removal, priority and full scans are independently selected", () => {
   const cfg = fixture(),
     rows = inventory(cfg),
-    state = plan(cfg),
-    date = new Date(2026, 1, 2, 4, 0).valueOf();
-  state.full = state.top = date;
-  assert.equal(jobs(rows, state, "", date), null);
+    state = plan(cfg);
+  assert.equal(jobs(rows, state, "check"), null);
   const revised = fixture();
   revised.proxies[0].udp = true;
-  assert.equal(jobs(inventory(revised), state, "", date).rows.length, 1);
-  assert.equal(jobs(rows, state, "", date + 21600000).rows.length, 2);
-  assert.equal(jobs(rows, state, "", date + 24 * 3600000).kind, "full");
+  assert.equal(jobs(inventory(revised), state, "check").rows.length, 1);
+  assert.equal(jobs(rows, state, "top").rows.length, 2);
+  assert.equal(jobs(rows, state, "full").kind, "full");
   const changed = inventory(fixture(["Tokyo A", "new JP", "HK 01"]));
-  const job = jobs(changed, state, "", date);
+  const job = jobs(changed, state, "check");
   assert.equal(job.rows.length, 1);
   const next = merge(changed, state, job, [ok(job.rows[0], 50)]);
   assert.deepEqual(next.records[0].priority, [changed[1].id, changed[0].id]);

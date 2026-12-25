@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -55,6 +56,7 @@ class RouteTray : Form {
     static readonly string Home = Path.Combine(Root, "data");
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+    readonly ControlPipe control = new ControlPipe();
     readonly object stdinLock = new object();
     readonly NotifyIcon icon = new NotifyIcon();
     readonly Icon headerIcon;
@@ -63,7 +65,11 @@ class RouteTray : Form {
     readonly TrafficPanel trafficPanel;
     readonly Label title, profile, stamp, status, empty;
     readonly OutletButton gem, ai;
-    const int TabY = 54, TabBottom = 96, RouteY = 160, Footer = 44;
+    const int Footer = 44;
+    int sidebar, routeY = 154;
+    bool? expanded;
+    static readonly string[] pages = { "节点排名", "检测历史", "流量统计" };
+    readonly PaperButton fold, appearance;
     readonly PaperButton full, top, settings, pause, nodes, records, traffic, filter;
     readonly ContextMenuStrip filters = Theme.Menu(), tray = Theme.Menu();
     readonly ToolStripMenuItem trayScan, trayTop, trayPause;
@@ -77,7 +83,7 @@ class RouteTray : Form {
     bool exitRequested, paused, stopped, meterPaused, silentStart, userPickedTab;
     int activePage; // 0 = nodes, 1 = history, 2 = traffic
     int mode;
-    int nextReqId = 1;
+    int nextReqId = 1, latestMeterQuery;
     string lastRows, lastHistory;
 
     internal RouteTray(bool silent) {
@@ -96,10 +102,13 @@ class RouteTray : Form {
         ClientSize = Ui.Size(Math.Min(1080, Ui.Dip(space.Width) - 44), Math.Min(740, Ui.Dip(space.Height) - 72));
 
         title = Theme.Label(this, Text, Theme.Brand, Theme.Ink);
-        profile = Theme.Label(this, "", Theme.Body, Theme.Quiet);
+        profile = Theme.Label(this, "", Theme.Small, Theme.Quiet);
         top = new PaperButton(this, "复测优先节点", "outline", "", () => Send("top"));
         full = new PaperButton(this, "全量检测", "primary", "scan", () => Send("full"));
-        settings = new PaperButton(this, "", "plain", "more", Settings);
+        fold = new PaperButton(this, "", "plain", "panel", () => { expanded = sidebar != 190; Arrange(); });
+        appearance = new PaperButton(this, "深色模式", "nav", "moon", () => ToggleTheme(!Theme.Dark));
+        hint.SetToolTip(appearance, "切换深浅模式");
+        settings = new PaperButton(this, "监测设置", "nav", "settings", Settings);
         settings.AccessibleName = "监测设置与本地数据";
         hint.SetToolTip(settings, "监测设置与本地数据");
         hint.SetToolTip(top, "复测 Gemini 优先候选");
@@ -108,10 +117,12 @@ class RouteTray : Form {
         gem.Click += (s, e) => ShowOutlet(gem);
         ai.Click += (s, e) => ShowOutlet(ai);
 
-        nodes = new PaperButton(this, "节点排名", "tab", "", () => { userPickedTab = true; SelectTab(0); });
-        records = new PaperButton(this, "检测历史", "tab", "", () => { userPickedTab = true; SelectTab(1); });
-        traffic = new PaperButton(this, "流量统计", "tab", "", () => { userPickedTab = true; SelectTab(2); });
+        nodes = new PaperButton(this, pages[0], "nav", "nodes", () => { userPickedTab = true; SelectTab(0); });
+        records = new PaperButton(this, pages[1], "nav", "history", () => { userPickedTab = true; SelectTab(1); });
+        traffic = new PaperButton(this, pages[2], "nav", "traffic", () => { userPickedTab = true; SelectTab(2); });
         nodes.Active = true;
+        hint.SetToolTip(records,pages[1]);
+        hint.SetToolTip(traffic,pages[2]);
         filter = new PaperButton(this, modes[0], "outline", "down", () => filters.Show(filter, new Point(0, filter.Height + Ui.Px(3))));
         for (int i = 0; i < modes.Length; i++) {
             int pick = i;
@@ -125,13 +136,14 @@ class RouteTray : Form {
         trafficPanel.OnQuery = SendMeterQuery;
         trafficPanel.OnExportCsv = SendMeterExportCsv;
         trafficPanel.OnOpenSettings = OpenTrafficSettings;
-        trafficPanel.OnToggleTheme = ToggleTheme;
         trafficPanel.OnToggleAutoRefresh = SaveAutoRefresh;
 
         empty = Theme.Label(this, "正在读取监测状态…", Theme.Body, Theme.Quiet);
         empty.TextAlign = ContentAlignment.MiddleCenter;
 
         status = Theme.Label(this, "正在启动…", Theme.Small, Theme.Quiet);
+        status.Cursor = Cursors.Hand;
+        status.Click += (s,e) => Settings();
         stamp = Theme.Label(this, "", Theme.Small, Theme.Quiet);
         stamp.TextAlign = ContentAlignment.MiddleRight;
         pause = new PaperButton(this, "暂停", "plain", "pause", TogglePause);
@@ -167,7 +179,10 @@ class RouteTray : Form {
         Load += (s, e) => {
             Theme.StyleWindow(this);
             icon.Visible = true;
-            BeginInvoke((Action)StartEngine);
+            BeginInvoke((Action)(() => {
+                StartEngine();
+                control.Listen(HandleCommand);
+            }));
         };
         Shown += (s, e) => { if (silent) Hide(); };
         SizeChanged += (s, e) => Arrange();
@@ -176,6 +191,7 @@ class RouteTray : Form {
 
     protected override void Dispose(bool disposing) {
         if (disposing) {
+            control.Dispose();
             var trayImage = icon.Icon;
             icon.Dispose();
             if (trayImage != null) trayImage.Dispose();
@@ -189,33 +205,65 @@ class RouteTray : Form {
     void Arrange() {
         if (WindowState == FormWindowState.Minimized) return;
         int w = Ui.Dip(ClientSize.Width), h = Ui.Dip(ClientSize.Height);
-        bool small = w < 750;
-        int l = small ? 15 : 26, r = w - l, half = w / 2;
+        bool narrow = w < 750;
+        sidebar = narrow ? 0 : (expanded ?? w >= 1040) ? 190 : 64;
+        int pad = narrow ? 15 : w < 900 ? 18 : 24;
+        int l = sidebar + pad, r = w - pad, body = r-l;
+        int y = narrow ? 10 : 18, intro = narrow ? 100 : 70;
+        routeY = narrow ? 170 : 154;
         SuspendLayout();
-        title.Place(l + 36, 8, 184, 39);
-        settings.Place(r - 36, 10, 36, 36);
-        full.Place(r - 152, 10, 110, 36);
-        top.Place(r - (small ? 230 : 290), 10, small ? 70 : 130, 36);
-        top.Text = small ? "复测" : "复测优先节点"; top.AccessibleName = "复测优先节点";
-        profile.Place(l + 221, 10, Math.Max(0, Ui.Dip(top.Left) - l - 231), 36);
-        profile.Visible = !small;
+        var nav = new[] { nodes, records, traffic, appearance, settings };
+        for (int i = 0; i < nav.Length; i++) {
+            var button = nav[i];
+            button.InSidebar = !narrow;
+            if (!narrow)
+                button.Place(12, i < 3 ? 76 + i * 42 : h - 14 - (5 - i) * 42, sidebar - 24, 38);
+            button.Invalidate();
+        }
+        if (narrow) {
+            nodes.Place(l, 54, 128, 34);
+            records.Place(l+132, 54, 103, 34);
+            traffic.Place(l+239, 54, 103, 34);
+            appearance.Place(r-74, y, 34, 34);
+            settings.Place(r-36, y, 34, 34);
+        }
+        bool ledgerHeader = activePage == 2 && !narrow && body >= 650;
+        Control header = ledgerHeader ? (Control)trafficPanel : this;
+        if (fold.Parent != header) {
+            fold.Parent = header;
+            title.Parent = header;
+        }
+        fold.Visible = !narrow;
+        fold.Place(ledgerHeader ? 0 : l, ledgerHeader ? 0 : y, 32, 34);
+        hint.SetToolTip(fold, fold.AccessibleName = sidebar == 64 ? "展开侧栏" : "收起侧栏");
+        title.Font = narrow ? Theme.Brand : Theme.Heading;
+        title.Text = narrow ? Text : pages[activePage];
+        title.Place(ledgerHeader ? 40 : l+(narrow ? 34 : 40), ledgerHeader ? 0 : y, narrow ? 165 : 88, 34);
+        top.Visible = full.Visible = !ledgerHeader;
+        int edge = narrow ? r-82 : r;
+        full.Place(edge-112, y, 112, 34);
+        top.Place(edge-(narrow ? 192 : 246), y, narrow ? 72 : 126, 34);
+        top.Text = narrow ? "复测" : "复测优先节点";
+        top.AccessibleName = "复测优先节点";
+        int filterX = narrow ? r-134 : edge-394;
+        filter.Place(filterX, narrow ? 54 : y, 134, 34);
+        int nameWidth = (activePage == 0 ? filterX : edge-246) - l - 144;
+        profile.Visible = !narrow && !ledgerHeader && nameWidth >= 72;
+        profile.Place(l+130, y, Math.Max(0,nameWidth), 34);
 
-        nodes.Place(l - 5, TabY, 112, TabBottom - TabY);
-        records.Place(l + 108, TabY, 92, TabBottom - TabY);
-        traffic.Place(l + 201, TabY, 92, TabBottom - TabY);
-        filter.Place(r - 140, TabY + 3, 140, 32);
-
-        gem.Place(l, TabBottom + 5, half - l - 9, 52);
-        ai.Place(half + 9, TabBottom + 5, half - l - 9, 52);
-        int gridHeight = h - RouteY - Footer;
-        table.Place(l, RouteY, w - 2 * l, table.RowCount > 0 ? gridHeight : 36);
-        history.Place(l, RouteY, w - 2 * l, history.RowCount > 0 ? gridHeight : 36);
-        trafficPanel.Place(l, TabBottom + 10, w - 2 * l, h - TabBottom - Footer - 12);
-        empty.Place(l + 14, RouteY + 40, w - 2 * l - 28, Math.Max(58, gridHeight - 44));
-        pause.Place(r - 79, h - 39, 80, 34);
+        int gap = narrow ? 10 : 14, half = (body-gap)/2;
+        gem.Place(l, intro, half, routeY-intro-12);
+        ai.Place(l+half+gap, intro, body-half-gap, routeY-intro-12);
+        int gridHeight = h - routeY - Footer;
+        table.Place(l, routeY, body, table.RowCount > 0 ? gridHeight : 36);
+        history.Place(l, routeY, body, history.RowCount > 0 ? gridHeight : 36);
+        int ledgerY = ledgerHeader ? y : intro;
+        trafficPanel.PlaceLedger(l, ledgerY, body, h - ledgerY - Footer - 2, ledgerHeader);
+        empty.Place(l+14, routeY+40, body-28, Math.Max(58,gridHeight-44));
+        pause.Place(r - 77, h - 39, 78, 34);
         stamp.Place(r - 324, h - 39, 234, 34);
-        stamp.Visible = !small;
-        status.Place(l + 17, h - 39, r - (small ? 79 : 324) - l - 23, 34);
+        stamp.Visible = body >= 680;
+        status.Place(l + 17, h - 39, body - (body >= 680 ? 324 : 79) - 23, 34);
         ResumeLayout();
         Invalidate();
     }
@@ -224,27 +272,59 @@ class RouteTray : Form {
         base.OnPaint(e);
         if (table == null) return;
         var g = e.Graphics;
-        g.DrawIcon(headerIcon, new Rectangle(table.Left, Ui.Px(15), Ui.Px(26), Ui.Px(26)));
+        int w = Ui.Dip(ClientSize.Width), h = Ui.Dip(ClientSize.Height);
+        if (sidebar > 0) {
+            using (var fill = new SolidBrush(Theme.Sidebar)) g.FillRectangle(fill, 0, 0, Ui.Px(sidebar), ClientSize.Height);
+        }
+        int catX = sidebar > 0 ? 19 : 15;
+        g.DrawIcon(headerIcon, new Rectangle(Ui.Px(catX), Ui.Px(sidebar > 0 ? 22 : 14), Ui.Px(26), Ui.Px(26)));
         Ui.Canvas(g);
-        int l = Ui.Dip(table.Left), w = Ui.Dip(ClientSize.Width), h = Ui.Dip(ClientSize.Height);
-        bool isTraffic = activePage == 2;
-
-        using (var p = isTraffic ? new Pen(Theme.SectionRule) : new Pen(Theme.Line, 1f / Ui.Scale)) {
-            g.DrawLine(p, l, TabBottom, w - l, TabBottom);
-            if (!isTraffic) {
-                g.DrawLine(p, w / 2, TabBottom + 12, w / 2, RouteY - 12);
-                g.DrawLine(p, l, RouteY - 1, w - l, RouteY - 1);
-            }
-            g.DrawLine(p, 0, h - Footer, w, h - Footer);
+        int l = Ui.Dip(table.Left);
+        if (sidebar == 190) {
+            Ui.Caption(g, Text, Theme.Brand, new Rectangle(52,17,132,36), Theme.Ink);
+            if (h >= 470 && meterStatus.status != null) DrawUsage(g, h-222);
+        }
+        using (var p = new Pen(Theme.Line, 1f / Ui.Scale)) {
+            if (sidebar > 0) g.DrawLine(p,sidebar,0,sidebar,h);
+            g.DrawLine(p,sidebar,h-Footer,w,h-Footer);
         }
         if (current.busy && current.total > 0) {
-            using (var p = new Pen(Theme.Clay, 3)) g.DrawLine(p, 0, h - Footer, w * current.done / current.total, h - Footer);
+            using (var p = new Pen(Theme.Clay, 2)) g.DrawLine(p, sidebar, h-Footer,
+                sidebar + (w-sidebar)*current.done/current.total, h-Footer);
         }
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var b = new SolidBrush(status.ForeColor)) g.FillEllipse(b, l + 1, h - 26, 8, 8);
+        using (var b = new SolidBrush(status.ForeColor)) g.FillEllipse(b,l+1,h-26,8,8);
     }
 
-    void Settings() { using (var dialog = Sheet.Settings(Home, RunKey, Rebind)) dialog.ShowDialog(this); }
+    void DrawUsage(Graphics g, int y) {
+        var ms = meterStatus;
+        Ui.Caption(g, meterPaused ? "今日代理流量 · 已暂停" : "今日代理流量", Theme.Tiny, new Rectangle(23,y,150,20), Theme.Quiet);
+        Ui.Caption(g, ms.today == null ? "—" : Theme.FormatBytes(ms.today.proxyTotal), Theme.Metric,
+            new Rectangle(22,y+21,154,29), Theme.Ink);
+        for (int i=0;i<2;i++) {
+            int row = y+55+i*23;
+            Ui.Caption(g, i==0 ? "↓  下载" : "↑  上传", Theme.Small, new Rectangle(23,row,64,20),
+                i==0 ? Theme.DownloadText : Theme.UploadText);
+            Ui.Caption(g, meterPaused ? "—" : Theme.FormatSpeed(i==0 ? ms.downSpeed : ms.upSpeed),
+                Theme.NumberSmall, new Rectangle(82,row,85,20), Theme.Quiet, StringAlignment.Far);
+        }
+        using(var pen=new Pen(Theme.Line,1f/Ui.Scale)) g.DrawLine(pen,22,y+111,sidebar-22,y+111);
+    }
+
+    readonly Dictionary<int, TaskCompletionSource<ScheduleReply>> scheduleRequests =
+        new Dictionary<int, TaskCompletionSource<ScheduleReply>>();
+
+    async Task<ScheduleReply> RequestSchedule(string action, string key, ScheduleRule rule) {
+        int id = nextReqId++;
+        var pending = new TaskCompletionSource<ScheduleReply>();
+        scheduleRequests.Add(id, pending);
+        try {
+            SendJson(new { cmd = "schedule", reqId = id, action, key, rule });
+            if (await Task.WhenAny(pending.Task, Task.Delay(5000)) == pending.Task) return await pending.Task;
+            return new ScheduleReply { error = "后台未响应，请重新打开设置核对计划。" };
+        } finally { scheduleRequests.Remove(id); }
+    }
+
+    void Settings() { using (var dialog = Sheet.Settings(Home, RunKey, RequestSchedule, Rebind)) dialog.ShowDialog(this); }
     void Rebind() {
         using (var setup = new BindSheet(Info, true)) {
             if (setup.ShowDialog(this) == DialogResult.OK) {
@@ -304,6 +384,8 @@ class RouteTray : Form {
         BackColor = Theme.Paper;
         ForeColor = Theme.Ink;
         title.ForeColor = Theme.Ink;
+        appearance.Text = Theme.Dark ? "浅色模式" : "深色模式";
+        appearance.Glyph = Theme.Dark ? "sun" : "moon";
         profile.ForeColor = Theme.Quiet;
         gem.Invalidate();
         ai.Invalidate();
@@ -314,6 +396,40 @@ class RouteTray : Form {
         history.ApplyTheme();
         trafficPanel.ApplyTheme();
         Invalidate(true);
+    }
+
+    RouteStatus HandleCommand(RouteCommand command) {
+        bool alive = child != null && !child.HasExited && !stopped;
+        string error = null;
+        if (command == RouteCommand.Stop) {
+            if (!exitRequested) BeginInvoke((Action)Quit);
+        } else if (command != RouteCommand.Status) {
+            if (exitRequested) error = "程序正在退出";
+            else if (command == RouteCommand.Show) OpenPanel();
+            else if (command == RouteCommand.Hide) Hide();
+            else if (command == RouteCommand.Traffic) OpenTrafficLedger();
+            else if (!alive) error = "后台未运行";
+            else switch (command) {
+                case RouteCommand.Pause: Send("pause"); break;
+                case RouteCommand.Resume: Send("resume"); break;
+                case RouteCommand.MeterPause: Send("meter_pause"); break;
+                case RouteCommand.MeterResume: Send("meter_resume"); break;
+                case RouteCommand.Top:
+                case RouteCommand.Full:
+                    if (!full.Enabled) error = "当前无法检测，请检查暂停、绑定和检测状态";
+                    else Send(command == RouteCommand.Top ? "top" : "full");
+                    break;
+                default: error = "未知命令"; break;
+            }
+        }
+        return new RouteStatus {
+            pid = Process.GetCurrentProcess().Id, workerPid = alive ? child.Id : 0,
+            version = Application.ProductVersion, visible = Visible && WindowState != FormWindowState.Minimized,
+            state = exitRequested || command == RouteCommand.Stop ? "stopping" :
+                !alive ? "offline" : meterStatus.status == null ? "starting" :
+                paused ? "paused" : current.busy ? "scanning" : current.rows == null ? "waiting" : "monitoring",
+            meter = meterStatus.status, busy = current.busy, paused = paused, error = error
+        };
     }
 
     void Quit() {
@@ -343,6 +459,7 @@ class RouteTray : Form {
         history.Visible = page == 1;
         trafficPanel.Visible = page == 2;
         gem.Visible = ai.Visible = page != 2;
+        Arrange();
         UpdateEmpty();
         ResumeLayout(true);
         Invalidate();
@@ -380,8 +497,8 @@ class RouteTray : Form {
             return;
         }
         if (WindowState != FormWindowState.Minimized) {
-            table.Height = table.RowCount == 0 ? Ui.Px(36) : ClientSize.Height - Ui.Px(RouteY + Footer);
-            history.Height = history.RowCount == 0 ? Ui.Px(36) : ClientSize.Height - Ui.Px(RouteY + Footer);
+            table.Height = table.RowCount == 0 ? Ui.Px(36) : ClientSize.Height - Ui.Px(routeY + Footer);
+            history.Height = history.RowCount == 0 ? Ui.Px(36) : ClientSize.Height - Ui.Px(routeY + Footer);
         }
         empty.Visible = (activePage == 1 ? history : table).RowCount == 0;
         if (activePage == 1) empty.Text = "还没有检测记录。完成一次检测后，结果会显示在这里。";
@@ -469,6 +586,14 @@ class RouteTray : Form {
 
     void HandleEngineLine(string line) {
         try {
+            if (line.IndexOf("\"type\":\"schedule\"", StringComparison.Ordinal) >= 0) {
+                var reply = json.Deserialize<ScheduleReply>(line);
+                BeginInvoke((Action)(() => {
+                    TaskCompletionSource<ScheduleReply> pending;
+                    if (scheduleRequests.TryGetValue(reply.reqId, out pending)) pending.TrySetResult(reply);
+                }));
+                return;
+            }
             if (line.IndexOf("\"type\":\"resolve_ports\"", StringComparison.Ordinal) >= 0) {
                 var req = json.Deserialize<ResolvePortsRequest>(line);
                 if (req != null) {
@@ -490,7 +615,9 @@ class RouteTray : Form {
             }
             if (line.IndexOf("\"type\":\"meter_report\"", StringComparison.Ordinal) >= 0) {
                 var env = json.Deserialize<MeterReportEnvelope>(line);
-                if (env != null && env.data != null) BeginInvoke((Action)(() => trafficPanel.ApplyReport(env.data)));
+                if (env != null && env.data != null) BeginInvoke((Action)(() => {
+                    if (env.reqId == latestMeterQuery) trafficPanel.ApplyReport(env.data);
+                }));
                 return;
             }
             if (line.IndexOf("\"type\":\"meter_settings\"", StringComparison.Ordinal) >= 0) {
@@ -526,6 +653,7 @@ class RouteTray : Form {
         if (exitRequested) return;
         meterStatus = ms;
         meterPaused = ms.paused;
+        if (Visible && sidebar == 190) Invalidate(new Rectangle(0, ClientSize.Height-Ui.Px(224), Ui.Px(sidebar), Ui.Px(118)));
         trayMeterPause.Text = meterPaused ? "恢复流量记录" : "暂停流量记录";
         long todayTot = ms.today != null ? ms.today.proxyTotal : 0;
         long todayBill = ms.today != null ? ms.today.billTotal : 0;
@@ -556,7 +684,8 @@ class RouteTray : Form {
     void SendMeterQuery(Dictionary<string, object> p) {
         var msg = new Dictionary<string, object>();
         msg["cmd"] = "meter_query";
-        msg["reqId"] = nextReqId++;
+        latestMeterQuery = nextReqId++;
+        msg["reqId"] = latestMeterQuery;
         msg["params"] = p;
         SendJson(msg);
     }
@@ -612,7 +741,9 @@ class RouteTray : Form {
             history.Replace(log.Select(r => new[] { r.time, r.kind, r.count.ToString(), r.ai.ToString(), r.gemini.ToString() }).ToArray(),
                 log.Select(r => r.time).ToArray(), false);
         }
-        nodes.Text = "节点排名  " + rows.Length;
+        nodes.CountLabel = rows.Length.ToString();
+        nodes.Invalidate();
+        hint.SetToolTip(nodes, "节点排名 · " + rows.Length);
         UpdateEmpty();
     }
 
@@ -631,6 +762,7 @@ class RouteTray : Form {
         trayPause.Enabled = pause.Enabled = !stopped;
         trayScan.Enabled = trayTop.Enabled = full.Enabled = top.Enabled = !paused && !u.busy && !stopped && u.rows != null;
         profile.Text = u.profile ?? "";
+        hint.SetToolTip(profile,profile.Text);
         stamp.Text = String.IsNullOrEmpty(u.updated) || u.updated == "—" ? "" : "上次完成  " + u.updated;
         gem.UpdateRoute(u.gemini, u.rows == null ? (int?)null : u.rows.Count(x => x.rank > 0), Outlet(u.gemini) != null);
         ai.UpdateRoute(u.ai, u.rows == null ? (int?)null : u.rows.Count(x => x.ai), Outlet(u.ai) != null);
@@ -639,7 +771,7 @@ class RouteTray : Form {
         status.ForeColor = StatusColor();
         if (u.rows == null && !u.busy) status.Text = stopped ? "监测已停止" : "等待监测条件就绪";
         if (paused && !message.StartsWith("已暂停")) status.Text = "已暂停监测";
-        hint.SetToolTip(status, status.Text);
+        hint.SetToolTip(status, status.Text + "\r\n点击修改监测计划");
         hint.SetToolTip(pause, (paused ? "继续" : "暂停") + "监测");
         hint.SetToolTip(gem, gem.Text); hint.SetToolTip(ai, ai.Text);
         RenderRows(false);
@@ -654,7 +786,7 @@ class RouteTray : Form {
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         bool first;
         using (var singleton = new Mutex(true, @"Local\MihomoAIRoute", out first)) {
-            if (!first) { Sheet.Tell(null, "监测程序已在运行", "双击系统托盘中的 Mihomo AI Route 图标即可打开面板。"); return; }
+            if (!first) { if (Array.IndexOf(args, "--tray") < 0) Sheet.Tell(null, "监测程序已在运行", "双击系统托盘中的 Mihomo AI Route 图标即可打开面板。"); return; }
             Application.Run(new RouteTray(Array.IndexOf(args, "--tray") >= 0));
         }
     }

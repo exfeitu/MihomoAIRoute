@@ -57,7 +57,7 @@ class Preview : RouteTray {
         var log=Enumerable.Range(0,count==0?0:5).Select(i=>new {
             time="2026-12-23 "+(16-i).ToString("00")+":15:03",kind=i%2==0?"全量检测":"增量检测",count=i%2==0?count:2,ai=10,gemini=6
         });
-        string headline=fail?"请先导入并全局启用生成的覆写，或检查覆写是否已被修改":busy?"全量检测":paused?"已暂停监测":"正在监测 · 每分钟检查订阅变化";
+        string headline=fail?"请先导入并全局启用生成的覆写，或检查覆写是否已被修改":busy?"全量检测":paused?"已暂停监测":"正在监测 · 下次全量检测 12-26 03:00";
         var state=new {busy,paused,profile=fail?"":"示例订阅",updated=fail?"—":"2026-12-23 16:15:03",
             gemini=count>0?names[0]:"—",ai=count>0?names[4]:"—",rows=fail?null:rows,history=log,message=headline,done=busy?17:0,total=busy?42:0};
         var js=new JavaScriptSerializer();
@@ -78,6 +78,11 @@ class Preview : RouteTray {
         Require(TextRenderer.MeasureText(label.Text,label.Font).Width<=label.Width,"title clipped");
         Require(Read<Control>("traffic").Right<=Read<Control>("filter").Left,"filters overlap");
         Require(Read<Control>("status").Right<Read<Control>("pause").Left,"footer overlap");
+        var visible=new[]{"title","profile","records","nodes","traffic","top","full","filter","fold","settings","appearance","gem","ai","status","pause","stamp"}
+          .Select(name=>Read<Control>(name)).Where(c=>c.Visible).ToArray();
+        foreach(var button in visible)
+            Require(ClientRectangle.Contains(button.Bounds) && !visible.Any(c=>c!=button&&button.Bounds.IntersectsWith(c.Bounds)),
+                "layout overlap at "+ClientSize+" "+button.Text);
     }
     void CheckMeterEncoding(){
         var start=(ProcessStartInfo)App.GetMethod("Info",Flags).Invoke(this,new object[]{"watch"});
@@ -107,6 +112,13 @@ class Preview : RouteTray {
     static double Contrast(Color a,Color b){
         double ratio=(Luminance(a)+0.05)/(Luminance(b)+0.05);
         return Math.Max(ratio,1/ratio);
+    }
+    static void CheckPalette(){
+        foreach(Color bg in new[]{Theme.Paper,Theme.Sidebar,Theme.Sand,Theme.Selected,Theme.Warm,Theme.Surface}){
+            Require(Contrast(Theme.Ink,bg)>=4.5 && Contrast(Theme.Quiet,bg)>=4.5,"text contrast");
+            Require(Contrast(Theme.Clay,bg)>=4.5,"accent contrast");
+        }
+        Require(Contrast(Theme.Paper,Theme.Primary)>=4.5,"primary button contrast");
     }
     static void CheckChart(){
         Require(Contrast(Theme.UploadBar,Theme.DownloadBar)>=3,"stack contrast");
@@ -162,53 +174,171 @@ class Preview : RouteTray {
         }
     }
     static void CheckChartZoom(){
-        using(var chart=new TrafficChart()){
-            chart.Size=Ui.Size(581,116);
-            var data=Enumerable.Range(0,24).Select(i=>new MeterTrendBin{ts=i*3600,label=i.ToString("00")+":00",d=78,u=24}).ToArray();
-            var samples=Enumerable.Range(0,288).Select(i=>new MeterTrendBin{ts=i*300,d=i%12+1,u=2}).ToArray();
-            chart.SetBins(data,3600,samples);
+        using(var host=new Form())
+        using(var panel=new TrafficPanel(host)){
+            panel.Size=Ui.Size(1028,560);
+            var chart=panel.Controls.OfType<TrafficChart>().Single();
             var type=typeof(TrafficChart);
-            Func<string,double> read=key=>(double)type.GetField(key,Flags).GetValue(chart);
+            var data=Enumerable.Range(0,24).Select(i=>new MeterTrendBin{ts=i*3600,label=i.ToString("00")+":00",d=78,u=24}).ToArray();
+            chart.SetBins(data);
+            panel.RequestQuery();
+            long today=chart.FromSec, end=chart.ToSec;
             var plot=(Rectangle)type.GetProperty("Plot",Flags).GetValue(chart,null);
             int x=plot.Left+plot.Width*3/8, y=plot.Top+10;
-            Func<double> anchor=()=>read("viewStart")+read("span")*(x-plot.Left)/plot.Width;
+            Func<double> anchor=()=>chart.FromSec+(double)(chart.ToSec-chart.FromSec)*(x-plot.Left)/plot.Width;
             Action<int> wheel=delta=>{
                 var e=new HandledMouseEventArgs(MouseButtons.None,0,x,y,delta);
                 type.GetMethod("OnMouseWheel",Flags).Invoke(chart,new object[]{e});
                 Require(e.Handled,"chart did not consume wheel");
             };
             double at=anchor();
-            wheel(120);
-            Require(read("span")<86400 && Math.Abs(anchor()-at)<0.001,"zoom anchor moved");
+            wheel(60);
+            Require(chart.FromSec==today,"partial tick");
+            wheel(60);
+            Require(chart.SpanMinutes==720 && Math.Abs(anchor()-at)<=150,"zoom anchor moved");
             wheel(-120);
-            Require(read("span")==86400 && read("viewStart")==0,"wheel out did not reset");
-            for(int i=0;i<7;i++)wheel(120);
-            Require(Math.Abs(anchor()-at)<0.001,"zoom accumulated drift");
-            var active=(MeterTrendBin[])type.GetField("bins",Flags).GetValue(chart);
-            Require(active.Length>1 && active[1].ts-active[0].ts==300,"no five-minute detail");
-            foreach(var bin in active)Require(bin.d==bin.ts/300%12+1 && bin.u==2,"wrong detail totals");
-            double left=read("viewStart"), span=read("span");
-            chart.SetBins(data,3600,samples);
-            Require(read("viewStart")==left && read("span")==span,"refresh reset chart");
-            RenderShot(chart,"traffic-zoom");
+            Require(chart.FromSec==today && chart.ToSec==end,"wheel out did not reset");
+            wheel(-360);
+            Require(chart.SpanMinutes==7*1440 && chart.ToSec==end,"cannot zoom past today");
+            long week=chart.FromSec;
+            panel.OnQuery=q=>Require((long)q["fromSec"]==week && (long)q["toSec"]==end,"query ignored chart");
+            panel.RequestQuery();
+            panel.OnQuery=null;
+            chart.SetBins(data);
+            Require(chart.FromSec==week && chart.ToSec==end,"refresh moved range");
+            wheel(-240);
+            Require(chart.SpanMinutes==30*1440,"month zoom");
+            wheel(-6000);
+            Require(chart.SpanMinutes==90*1440,"retention limit");
             wheel(6000);
-            Require(read("span")==900,"excessive zoom");
-            left=read("viewStart");x=plot.Left;wheel(-120);
-            Require(read("viewStart")==left,"left edge drift");
+            Require(chart.SpanMinutes==15,"minimum window");
+            long left=chart.FromSec;
+            x=plot.Left;wheel(-120);
+            Require(chart.FromSec==left,"left edge drift");
             type.GetMethod("OnMouseDown",Flags).Invoke(chart,new object[]{new MouseEventArgs(MouseButtons.Left,1,x,y,0)});
-            type.GetMethod("OnMouseMove",Flags).Invoke(chart,new object[]{new MouseEventArgs(MouseButtons.Left,0,x+plot.Width*100,y,0)});
+            type.GetMethod("OnMouseMove",Flags).Invoke(chart,new object[]{new MouseEventArgs(MouseButtons.Left,0,x+plot.Width*10000,y,0)});
             chart.Capture=false;
-            Require(read("viewStart")==0,"pan beyond left edge");
+            Require(TrafficChart.Local(chart.FromSec)==DateTime.Today.AddDays(-89),"pan beyond earliest date");
             type.GetMethod("OnMouseDown",Flags).Invoke(chart,new object[]{new MouseEventArgs(MouseButtons.Left,2,x,y,0)});
-            Require(read("span")==86400 && read("viewStart")==0,"double click reset");
+            Require(chart.FromSec==today && chart.ToSec==end,"double click reset");
             x=plot.Right;wheel(360);
-            Require(Math.Abs(read("viewStart")+read("span")-86400)<0.001,"right edge drift");
+            Require(chart.ToSec==end,"right edge drift");
             chart.SetBins(new MeterTrendBin[0]);
-            Require(read("span")==0,"empty chart retained zoom");
+            wheel(-6000);
+            Require(chart.SpanMinutes==90*1440,"empty range cannot zoom back");
         }
+    }
+    static void CheckChartPan(TrafficPanel panel) {
+        var type=typeof(TrafficChart);
+        var chart=panel.Controls.OfType<TrafficChart>().Single();
+        var rect=(Rectangle)type.GetProperty("Plot",Flags).GetValue(chart,null);
+        int x=rect.Left+rect.Width/2, shift=rect.Width/5;
+        Action<string,int> mouse=(name,pos)=>type.GetMethod("OnMouse"+name,Flags).Invoke(chart,
+            new object[]{new MouseEventArgs(MouseButtons.Left,1,pos,10,0)});
+        Action<int> scroll=delta=>{
+            Point pt=chart.PointToScreen(new Point(x,12));
+            var msg=Message.Create(chart.Handle,0x020e,(IntPtr)(delta<<16),(IntPtr)((pt.Y<<16)|(pt.X&65535)));
+            type.GetMethod("WndProc",Flags).Invoke(chart,new object[]{msg});
+        };
+        Action<int,int> touch=(msg,pos)=>type.GetMethod("TouchPan",Flags).Invoke(chart,new object[]{msg,7u,pos,false});
+        Action refresh=()=>{
+            panel.RequestQuery();
+            DateTime first=TrafficChart.Local(chart.FromSec);
+            var data=Enumerable.Range(0,30).Select(i=>{
+                var day=first.AddDays(i*3);
+                return new MeterTrendBin{ts=new DateTimeOffset(day).ToUnixTimeSeconds(),label=day.ToString("MM-dd"),
+                    d=day.Date==DateTime.Today.AddDays(-2)?2500:0,u=day.Date==DateTime.Today.AddDays(-2)?1450:0};
+            }).ToArray();
+            chart.SetBins(data,3*86400);
+        };
+        long today=chart.FromSec;
+        mouse("Down",x);mouse("Move",x+rect.Width/10);mouse("Up",x+rect.Width/10);
+        Require(chart.FromSec<today && today-chart.FromSec<6*3600,"short drag stuck in day view");
+        chart.ResetRequested();
+        type.GetMethod("OnMouseWheel",Flags).Invoke(chart,new object[]{new HandledMouseEventArgs(MouseButtons.None,0,x,10,-1200)});
+        refresh();
+        long start=chart.FromSec;
+        mouse("Down",x);
+        mouse("Move",x-Ui.Px(3));
+        Require((int)type.GetMethod("Offset",Flags).Invoke(chart,new object[]{rect})==-Ui.Px(3),"missing immediate drag feedback");
+        mouse("Move",x-shift);mouse("Up",x-shift);
+        Require(!chart.Capture && chart.FromSec>start && chart.SpanMinutes==90*1440,"90-day drag locked");
+        refresh();RenderShot(chart,"traffic-pan");
+        long moved=chart.FromSec;
+        mouse("Move",x+shift);
+        Require(chart.FromSec==moved,"drag continued after release");
+        mouse("Down",x);mouse("Move",x+shift);mouse("Up",x+shift);
+        Require(chart.FromSec==start,"reverse drag drift");
+        for(int i=0;i<12;i++)scroll(-10);
+        Require(chart.FromSec<start && chart.SpanMinutes==90*1440,"touchpad deltas lost");
+        scroll(120);
+        Require(chart.FromSec==start,"touchpad direction");
+        touch(0x0246,x);touch(0x0245,x-shift);touch(0x0247,x-shift);
+        Require(chart.FromSec==moved,"touch pan differs from mouse");
+        touch(0x0246,x);touch(0x024c,x);touch(0x0245,x+shift);
+        Require(chart.FromSec==moved,"lost touch capture");
+        mouse("Down",x);mouse("Move",x+rect.Width*2);mouse("Up",x+rect.Width*2);
+        Require(TrafficChart.Local(chart.FromSec)==DateTime.Today.AddDays(-134),"90-day left boundary");
+        refresh();RenderShot(chart,"traffic-pan-left");
+        mouse("Down",x);mouse("Move",x-rect.Width*2);mouse("Up",x-rect.Width*2);
+        Require(TrafficChart.Local(chart.ToSec)==DateTime.Today.AddDays(46),"90-day right boundary");
+        chart.ResetRequested();
+        Require(chart.FromSec==today,"reset after touch");
+    }
+    static void ScrollMouse(PaperScrollBar bar, string action, int y) {
+        var args = new MouseEventArgs(MouseButtons.Left, 1, 1, y, 0);
+        typeof(PaperScrollBar).GetMethod("OnMouse" + action, Flags).Invoke(bar, new object[]{args});
+    }
+    static void CheckScroll(PaperScrollBar bar, Func<int> position, int last) {
+        Application.DoEvents();
+        Require(bar.Visible && bar.Width >= Ui.Px(14), "missing scrollbar or narrow target "+bar.Bounds+" "+bar.Visible+" "+last);
+        Require(Contrast(Theme.Paper, Theme.ScrollThumb) >= 3, "scroll thumb too faint");
+        int slim = bar.Thumb.Width, top = bar.Thumb.Top;
+        ScrollMouse(bar,"Enter",top);
+        Require(bar.Thumb.Width > slim, "scroll hover");
+        ScrollMouse(bar,"Down",top+2);
+        ScrollMouse(bar,"Move",bar.Height+10);
+        ScrollMouse(bar,"Up",bar.Height+10);
+        Require(position()==last, "drag to bottom " + position() + "/" + last);
+        ScrollMouse(bar,"Move",0);
+        Require(position()==last,"drag continued after mouse up");
+        ScrollMouse(bar,"Down",bar.Thumb.Top+2);
+        ScrollMouse(bar,"Move",-10);
+        ScrollMouse(bar,"Up",-10);
+        Require(position()==0,"drag to top");
+        if (SystemInformation.MouseWheelScrollLines != 0) {
+            var wheel = new HandledMouseEventArgs(MouseButtons.None,0,1,top,-120);
+            typeof(PaperScrollBar).GetMethod("OnMouseWheel",Flags).Invoke(bar,new object[]{wheel});
+            Require(wheel.Handled && position()>0 && bar.Thumb.Top>top,"scroll wheel");
+            ScrollMouse(bar,"Down",bar.Thumb.Top+2);
+            ScrollMouse(bar,"Move",-10);
+            ScrollMouse(bar,"Up",-10);
+        }
+        ScrollMouse(bar,"Down",bar.Height-1);
+        ScrollMouse(bar,"Up",bar.Height-1);
+        Require(position()>0,"track click");
+        ScrollMouse(bar,"Leave",0);
+        Require(bar.Thumb.Width==slim,"scroll leave");
+    }
+    static void CheckGridTheme(DataGridView grid) {
+        using(var bmp=new Bitmap(grid.Width,grid.Height)){
+            grid.DrawToBitmap(bmp,grid.ClientRectangle);
+            int y=grid.ColumnHeadersHeight + Ui.Px(5);
+            int bg=bmp.GetPixel(Ui.Px(5),y).ToArgb();
+            Require(bg==Theme.Paper.ToArgb() || bg==Theme.Warm.ToArgb() || bg==Theme.Sand.ToArgb(),
+                "stale row background "+grid.AccessibleName);
+        }
+    }
+    static void CheckGridScroll(DataGridView grid) {
+        grid.Refresh();
+        var bar=grid.Controls.OfType<PaperScrollBar>().Single();
+        CheckScroll(bar,()=>grid.FirstDisplayedScrollingRowIndex,
+            grid.RowCount-(grid.Height-grid.ColumnHeadersHeight)/grid.RowTemplate.Height);
+        grid.FirstDisplayedScrollingRowIndex=0;
     }
     void Run(){
         CheckMeterEncoding();
+        CheckPalette();
         CheckChart();
         CheckChartZoom();
         Bitmap flag;
@@ -219,9 +349,20 @@ class Preview : RouteTray {
         Require(FlagIcon.Prepare("日本 · 东京",out flag)=="日本 · 东京" && flag==null,"plain name changed");
         Console.WriteLine("UI scale: {0:P0}",Ui.Scale);
         Open(this);ClientSize=Ui.Size(1060,722);Data(42);CheckSize();
+        Call("RefreshMeterStatus",new MeterStatus{status="running",sub="示例订阅",downSpeed=2457600,upSpeed=184320,today=new MeterSummary{proxyTotal=1610612736L}});
         RenderShot(this,"dashboard");
+        Read<PaperButton>("fold").PerformClick();
+        Application.DoEvents();CheckSize();
+        Require(Read<Control>("nodes").Width==Ui.Px(40),"collapsed navigation");
+        RenderShot(this,"collapsed");
+        Read<PaperButton>("fold").PerformClick();
+        Require(Read<Control>("nodes").Width>Ui.Px(120),"expanded navigation");
+        ClientSize=Ui.Size(750,540);Application.DoEvents();CheckSize();
+        App.GetField("expanded",Flags).SetValue(this,null);
+        ClientSize=Ui.Size(1060,722);Application.DoEvents();CheckSize();
         var grid=Read<RouteGrid>("table");
         Require((string)grid.Rows[0].Cells[1].Value=="🇯🇵日本 · 东京 01","raw name changed");
+        CheckGridScroll(grid);
         var details=grid.Details;
         int opened=-1;
         grid.Details=i=>opened=i;
@@ -246,7 +387,7 @@ class Preview : RouteTray {
         Call("FilterBy",0);
         ClientSize=Ui.Size(1440,900);Data(42,true);
         CheckSize();RenderShot(this,"wide");
-        foreach(int size in new[]{530,570,630,699,740,750,800,940,1000,1040,1100,1200}){
+        foreach(int size in new[]{530,570,630,699,740,749,750,800,940,1000,1039,1040,1100,1200}){
             ClientSize=Ui.Size(size,540);Application.DoEvents();CheckSize();
         }
         ClientSize=Ui.Size(530,510);Data(42,false,true);RenderShot(this,"narrow");
@@ -254,7 +395,10 @@ class Preview : RouteTray {
         Call("SelectPage",false);Data(1);Call("FilterBy",3);RenderShot(this,"empty");
         Call("FilterBy",0);Data(0,false,false,true);RenderShot(this,"error");
         ClientSize=Ui.Size(1060,620);Data(42);Read<PaperButton>("records").PerformClick();RenderShot(this,"history");
-        Require(Read<RouteGrid>("history").Visible,"history not visible");
+        var history = Read<RouteGrid>("history");
+        Require(history.Visible,"history not visible");
+        history.Height=Ui.Px(144);
+        CheckGridScroll(history);
         Call("SelectPage",false);Data(0,true);RenderShot(this,"loading");
         // Verify Traffic Ledger tab in both Light & Dark mode
         ClientSize=Ui.Size(1080,740);Data(42);
@@ -280,17 +424,58 @@ class Preview : RouteTray {
         panel.ApplyReport(sample);
         Application.DoEvents();
         RenderShot(this,"traffic-light");
-        foreach (int size in new[]{530,750,840,1080}){
+        CheckChartPan(panel);
+        panel.ApplyReport(sample);
+        var trend=panel.Controls.OfType<TrafficChart>().Single();
+        var wheelEvent=new HandledMouseEventArgs(MouseButtons.None,0,trend.Width/2,10,-360);
+        typeof(TrafficChart).GetMethod("OnMouseWheel",Flags).Invoke(trend,new object[]{wheelEvent});
+        panel.RequestQuery();
+        Require(wheelEvent.Handled && trend.SpanMinutes==7*1440,"week navigation");
+        var weekReport=new JavaScriptSerializer().Deserialize<MeterReport>(reportJson);
+        weekReport.step=86400;
+        weekReport.trend=Enumerable.Range(0,7).Select(i=>{
+            DateTime day=DateTime.Today.AddDays(i-6);
+            return new MeterTrendBin { ts=new DateTimeOffset(day).ToUnixTimeSeconds(),label=day.ToString("MM-dd"),
+                d=(i%4+1)*85000000L,u=(i%3+1)*18000000L };
+        }).ToArray();
+        panel.ApplyReport(weekReport);
+        RenderShot(this,"traffic-week");
+        trend.ResetRequested();
+        panel.ApplyReport(sample);
+        foreach (int size in new[]{530,749,750,840,1039,1040,1080}){
             ClientSize=Ui.Size(size,740);Application.DoEvents();
             var toolbar=panel.Controls.Cast<Control>().Where(c=>c.Visible && c.Top<Ui.Px(35)).ToArray();
             foreach (var control in toolbar)
                 Require(!toolbar.Any(c=>c!=control && control.Bounds.IntersectsWith(c.Bounds)),"traffic toolbar overlap");
+            var heading=Read<Control>("title");
+            Require(heading.Visible && heading.Parent==(panel.HeaderInset>0?(Control)panel:this),"hidden traffic title");
+            Require(Read<Control>("fold").Parent==heading.Parent,"detached sidebar switch");
             if(size==530)RenderShot(this,"traffic-narrow");
+            if(size==750){
+                var footer=panel.Controls.OfType<Label>().Single(c=>c.Text.StartsWith("直连"));
+                Require(footer.Text.Contains("\n峰值") && footer.Height>=Ui.Px(34),"clipped trend peak");
+                RenderShot(this,"traffic-rail");
+            }
         }
         var ranking=panel.Controls.OfType<DataGridView>().Single();
         var many=new JavaScriptSerializer().Deserialize<MeterReport>(reportJson);
         many.rankings=Enumerable.Range(0,60).Select(i=>new MeterRankItem{name="程序 "+i,raw="app"+i}).ToArray();
+        many.budgets = sample.budgets.Concat(Enumerable.Range(1,4).Select(i=>new MeterBudget {
+            name="备用线路 "+i, usageKnown=true, billingMode="usage", totalBytes=10737418240L, remainingBytes=10737418240L
+        })).ToArray();
         panel.ApplyReport(many);
+        RenderShot(this,"scroll-light");
+        CheckGridScroll(ranking);
+        var budgetBar = panel.Controls.OfType<PaperScrollBar>().Single();
+        var box = (Panel)typeof(TrafficPanel).GetField("budgetBox",Flags).GetValue(panel);
+        CheckScroll(budgetBar, ()=>-box.AutoScrollPosition.Y, box.DisplayRectangle.Height-box.ClientSize.Height);
+        int oldTop = budgetBar.Thumb.Top;
+        typeof(Panel).GetMethod("OnMouseWheel",Flags).Invoke(box,new object[]{
+            new HandledMouseEventArgs(MouseButtons.None,0,10,10,120)});
+        Require(budgetBar.Thumb.Top < oldTop, "budget content wheel desync");
+        int before = box.AutoScrollPosition.Y;
+        panel.ApplyReport(many);
+        Require(box.AutoScrollPosition.Y==before,"budget refresh changed position");
         ranking.CurrentCell=ranking.Rows[19].Cells[1];
         ranking.FirstDisplayedScrollingRowIndex=14;
         Array.Reverse(many.rankings);
@@ -300,10 +485,10 @@ class Preview : RouteTray {
         ClientSize=Ui.Size(530,510);
         Application.DoEvents();
         RenderShot(this,"traffic-compact");
-        var ranges=panel.Controls.OfType<SegmentedBar>().Single();
-        typeof(SegmentedBar).GetMethod("ProcessCmdKey",Flags).Invoke(ranges,new object[]{new Message(),Keys.Right});
-        Require(ranges.AccessibleName.Contains("昨天"),"range keyboard");
-        ranges.SelectRange(6);
+        var ranges=(PaperSelect)typeof(TrafficPanel).GetField("rangeSelect",Flags).GetValue(panel);
+        ranges.SelectionChanged("昨天");
+        Require(ranges.SelectedValue=="昨天","range selection");
+        ranges.SelectionChanged("自定义");
         ClientSize=Ui.Size(530,430);
         var enter=new KeyEventArgs(Keys.Enter);
         typeof(DataGridView).GetMethod("OnKeyDown",Flags).Invoke(ranking,new object[]{enter});
@@ -317,18 +502,82 @@ class Preview : RouteTray {
         RenderShot(this,"traffic-minimum");
         panel.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<PaperButton>().Single().PerformClick();
         panel.Controls.OfType<PaperButton>().Single(c=>c.Text=="应用").PerformClick();
-        ranges.SelectRange(1);
+        ranges.SelectionChanged("今天");
+        panel.RequestQuery();
         ClientSize=Ui.Size(1080,740);
         panel.ApplyReport(sample);
         Theme.SetDark(true);App.GetMethod("ApplyTheme",Flags).Invoke(this,null);
         Application.DoEvents();
         Require(Contrast(Read<Control>("status").ForeColor,Theme.Paper)>=4.5,"dark status contrast");
         RenderShot(this,"traffic-dark");
+        Require(!ranking.Controls.OfType<PaperScrollBar>().Single().Visible,"short grid shows thumb");
+        panel.RequestQuery();
+        panel.ApplyReport(many);
+        Application.DoEvents();
+        CheckGridScroll(ranking);
+        ScrollMouse(budgetBar,"Enter",8);
+        RenderShot(this,"scroll-dark");
+        ScrollMouse(budgetBar,"Leave",8);
+        CheckPalette();
         CheckChart();
+        Call("SelectTab",0);
+        CheckSize();
+        RenderShot(this,"dashboard-dark");
+        CheckGridTheme(Read<RouteGrid>("table"));
+        Call("SelectTab",1);
+        CheckGridTheme(Read<RouteGrid>("history"));
+        Call("SelectTab",2);
+        CheckGridTheme(ranking);
+        Read<PaperButton>("fold").PerformClick();
+        Require(Read<Control>("title").Parent==panel && panel.HeaderInset>0,"ledger collapsed");
+        Read<PaperButton>("fold").PerformClick();
+        Call("SelectTab",0);
         Theme.SetDark(false);App.GetMethod("ApplyTheme",Flags).Invoke(this,null);
         var menu=Read<ContextMenuStrip>("tray");
         menu.Show(new Point(-30000,-30000));menu.Items[0].Select();RenderShot(menu,"tray");menu.Close();
         Console.WriteLine("Size, tab, filter, live update, traffic ledger and scroll checks passed.");
+    }
+    static void CheckSchedule() {
+        var rules=new Dictionary<string,ScheduleRule>{
+            {"check",new ScheduleRule{mode="daily",value="09:00"}},
+            {"top",new ScheduleRule{mode="daily",value="15:00"}},
+            {"full",new ScheduleRule{mode="daily",value="03:00"}}
+        };
+        var times=new[]{"2026-12-28 09:00:00","2026-12-29 09:00:00","2026-12-30 09:00:00"};
+        ScheduleRequest send=(action,key,rule)=>{
+            var reply=new ScheduleReply{rules=rules,times=times};
+            if(rule!=null && rule.value=="invalid")reply.error="请填写五段 Cron，例如 0 9 * * 1-5。";
+            else if(action=="save")rules[key]=rule;
+            return System.Threading.Tasks.Task.FromResult(reply);
+        };
+        using(var d=Sheet.Settings(output,@"Software\Example\Missing",send,()=>{})){
+            Open(d);RenderShot(d,"settings");
+            Require(d.Controls.OfType<PaperButton>().Count(b=>b.Enabled&&b.Text.StartsWith("每天 "))==3,"plan buttons");
+        }
+        using(var d=new ScheduleSheet("检查订阅变化","check",rules["check"],send)){
+            Open(d);RenderShot(d,"schedule-daily");
+            var buttons=d.Controls.OfType<PaperButton>().ToDictionary(b=>b.Text);
+            buttons["固定间隔"].PerformClick();
+            RenderShot(d,"schedule-interval");
+            buttons["高级 Cron"].PerformClick();
+            var expr=(TextBox)typeof(ScheduleSheet).GetField("cron",Flags).GetValue(d);
+            expr.Text="invalid";
+            buttons["保存"].PerformClick();
+            Require(d.Visible && d.Saved==null && d.Controls.OfType<Label>().Any(l=>l.ForeColor==Theme.Red),"invalid cron");
+            expr.Text="0 9 * * 1-5";
+            buttons["测试计划"].PerformClick();
+            Require(rules["check"].mode=="daily" && d.Controls.OfType<Label>().Any(l=>l.Text.Contains(times[2])),"preview changed settings");
+            RenderShot(d,"schedule-cron");
+            buttons["保存"].PerformClick();
+            Require(d.Saved.mode=="cron" && d.Saved.value=="0 9 * * 1-5","cron save");
+        }
+        Theme.SetDark(true);
+        using(var d=new ScheduleSheet("检查订阅变化","check",rules["check"],send)){
+            Open(d);RenderShot(d,"schedule-dark");
+            d.Controls.OfType<PaperButton>().Single(b=>b.Text=="仅手动").PerformClick();
+            RenderShot(d,"schedule-manual");
+        }
+        Theme.SetDark(false);
     }
     [STAThread]
     public static void Main(string[] args){
@@ -343,7 +592,7 @@ class Preview : RouteTray {
                 typeof(Sheet).GetMethod("ProcessCmdKey",Flags).Invoke(d,new object[]{new Message(),Keys.Escape});
                 Require(!d.Visible,"escape did not close the window");
             }
-            using(var d=Sheet.Settings(output,@"Software\Example\Missing")){Open(d);RenderShot(d,"settings");}
+            CheckSchedule();
             using(var d=Sheet.Note("导入全局覆写","在 Clash Party 中导入本地文件 MihomoAIRoute.js。\r\n启用全局覆写并重新应用配置，监测将自动开始。","打开目录",true)){Open(d);RenderShot(d,"note");}
             using(var d=Sheet.Details("🇯🇵日本 · 东京 01","JP","入选","1","85 ms","2080 ms","1860 / 1982 / 2150 ms","三轮通过")){Open(d);RenderShot(d,"details");}
             var settings=new MeterSettings();

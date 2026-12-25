@@ -13,6 +13,7 @@ const {
   rollback,
 } = require("./party");
 const { scan } = require("./probe");
+const { ScheduleBook, keys } = require("./schedule");
 const { TrafficMeter } = require("./meter");
 const errors = {
   inactive: "未选中绑定订阅，监测暂停",
@@ -75,11 +76,42 @@ async function run(opts, command, send) {
     paused = false,
     backoff = 0,
     display = {};
+  let book,
+    timer,
+    refresh = true;
+  const idle = () => {
+    if (command !== "watch") return "检查完成";
+    if (!book) return "监测计划读取失败，请检查 schedule.json";
+    const time = book.next();
+    if (!Number.isFinite(time)) return "正在监测 · 仅手动执行";
+    const task = keys.find((key) => book.rules[key].nextAt === time);
+    const label = { full: "全量检测", top: "优先复测", check: "订阅检查" };
+    return "正在监测 · 下次" + label[task] + " " + localTime(time).slice(5, 16);
+  };
+  function arm() {
+    clearTimeout(timer);
+    if (!book || closing || paused || busy) return;
+    const at = Math.max(backoff, refresh ? 0 : book.next());
+    if (Number.isFinite(at)) {
+      // Wake after sleep/clock changes without opening the subscription on idle ticks.
+      timer = setTimeout(
+        () => tick(),
+        Math.max(0, Math.min(at - Date.now(), 60000)),
+      );
+    }
+  }
   const emit = (message, extra = {}) =>
     send({ ...display, busy, paused, message, ...extra });
   async function tick(manual = "") {
     if (busy || closing || (paused && !manual)) return;
-    if (!manual && Date.now() < backoff) return;
+    if (
+      !manual &&
+      (Date.now() < backoff ||
+        (!refresh && (!book || book.next() > Date.now())))
+    ) {
+      arm();
+      return;
+    }
     busy = true;
     try {
       if (!fs.existsSync(opts.db)) throw Error("setup");
@@ -94,10 +126,25 @@ async function run(opts, command, send) {
         gemini: current("Gemini·自动切换"),
         ai: current("AI·避开港澳台"),
       };
-      const job = manual === "check" ? null : jobs(snap.rows, state, manual);
+      let task =
+        manual === "check" ? null : manual === "delta" ? "check" : manual;
+      if (!manual && book) {
+        task = book.take();
+        if (refresh && !state.full && book.rules.full.mode !== "off")
+          task = "full";
+      }
+      refresh = false;
+      backoff = 0;
+      const job = jobs(snap.rows, state, task);
       if (!job) {
         busy = false;
-        emit("正在监测 · 每分钟检查订阅变化");
+        emit(
+          manual && task === "check"
+            ? "正在监测 · 订阅无变化"
+            : manual && task === "top"
+              ? "正在监测 · 暂无优先节点"
+              : idle(),
+        );
         return;
       }
       const label = {
@@ -106,12 +153,15 @@ async function run(opts, command, send) {
         delta: "增量检测",
       }[job.kind];
       emit(label, { total: job.rows.length, done: 0 });
-      const results = await scan(
-        { ...opts, core: state.core },
-        job.rows,
-        (done, total) => emit(label, { done, total }),
-        () => closing || paused,
-      );
+      const results =
+        job.rows.length === 0
+          ? []
+          : await scan(
+              { ...opts, core: state.core },
+              job.rows,
+              (done, total) => emit(label, { done, total }),
+              () => closing || paused,
+            );
       if (closing || paused) throw Error("cancelled");
       const next = merge(snap.rows, state, job, results);
       const entry = {
@@ -128,26 +178,37 @@ async function run(opts, command, send) {
       busy = false;
       backoff = 0;
       emit("已更新 · " + label);
-      if (command === "watch") setTimeout(() => tick(), 1500);
+      if (command === "watch") {
+        refresh = true;
+        backoff = Date.now() + 1500;
+      }
     } catch (e) {
       busy = false;
       const key = e.message;
       if (["inactive", "unbound", "setup", "sync", "pipe"].includes(key))
         display = {};
+      // Retry unavailable prerequisites. A completed attempt already consumed its slot.
       backoff =
-        Date.now() +
-        (["offline", "isolation", "trace", "syntax", "rollback"].includes(key)
-          ? 30
-          : 1) *
-          60000;
+        refresh || (book && book.next() <= Date.now()) ? Date.now() + 60000 : 0;
       emit(errors[key] || "检查失败，请检查配置和内核状态");
       if (command !== "watch") process.exitCode = 1;
     } finally {
       busy = false;
       if (closing) process.exit();
+      arm();
     }
   }
   if (command !== "watch") return tick(command);
+
+  try {
+    book = new ScheduleBook(
+      opts.home,
+      fs.existsSync(opts.db) && json(opts.db).full,
+    );
+  } catch {
+    // Never overwrite unreadable preferences or run automatic probes on guessed settings.
+    send({ message: idle() });
+  }
 
   // Port-to-process resolver via parent WinForms host over stdio IPC
   let nextPortReq = 1;
@@ -163,7 +224,12 @@ async function run(opts, command, send) {
         clearTimeout(timer);
         resolve(res);
       });
-      send({ type: "resolve_ports", reqId, tcp: payload.tcp, udp: payload.udp });
+      send({
+        type: "resolve_ports",
+        reqId,
+        tcp: payload.tcp,
+        udp: payload.udp,
+      });
     });
 
   const meter = new TrafficMeter({
@@ -176,6 +242,7 @@ async function run(opts, command, send) {
 
   const shutdown = () => {
     closing = true;
+    clearTimeout(timer);
     meter.stop();
     if (!busy) process.exit();
   };
@@ -193,6 +260,34 @@ async function run(opts, command, send) {
           fn(msg);
           return;
         }
+        if (msg.cmd === "schedule") {
+          const reply = { type: "schedule", reqId: msg.reqId };
+          try {
+            if (!book) throw Error("无法读取计划，请检查 data/schedule.json。");
+            if (msg.action === "run") {
+              if (!keys.includes(msg.key) || busy || paused || closing)
+                throw Error("当前正在检测或已暂停，请稍后再试。");
+              if (!display.rows) throw Error("请先检查订阅绑定和内核状态。");
+              tick(msg.key === "check" ? "delta" : msg.key);
+            } else if (msg.action === "preview" || msg.action === "save") {
+              const save = msg.action === "save";
+              reply.times = book
+                .configure(msg.key, msg.rule, save)
+                .map(localTime);
+              if (save) {
+                arm();
+                if (!busy && !paused && display.rows) emit(idle());
+              }
+            } else if (msg.action !== "get") throw Error("未知计划操作");
+            reply.rules = book.rules;
+          } catch (e) {
+            reply.error = e.code
+              ? "无法保存计划，请检查本地数据目录。"
+              : e.message;
+          }
+          send(reply);
+          return;
+        }
         if (msg.cmd === "meter_query") {
           const data = meter.query(msg.params || {});
           send({ type: "meter_report", reqId: msg.reqId, data });
@@ -202,7 +297,12 @@ async function run(opts, command, send) {
           try {
             const csv = meter.exportCsv(msg.params || {});
             fs.writeFileSync(msg.path, csv, "utf8");
-            send({ type: "meter_csv", reqId: msg.reqId, ok: true, path: msg.path });
+            send({
+              type: "meter_csv",
+              reqId: msg.reqId,
+              ok: true,
+              path: msg.path,
+            });
           } catch (err) {
             send({
               type: "meter_csv",
@@ -227,6 +327,7 @@ async function run(opts, command, send) {
           return;
         }
         if (msg.cmd === "route_recheck") {
+          refresh = true;
           backoff = 0;
           tick();
           return;
@@ -240,11 +341,13 @@ async function run(opts, command, send) {
     }
     if (cmd === "pause") {
       paused = true;
+      clearTimeout(timer);
       emit("已暂停 · 当前检测结束后丢弃未应用结果");
       return;
     }
     if (cmd === "resume") {
       paused = false;
+      refresh = true;
       backoff = 0;
       tick();
       return;
@@ -260,8 +363,7 @@ async function run(opts, command, send) {
     if (!paused && ["top", "full"].includes(cmd)) tick(cmd);
   });
   input.on("close", shutdown);
-  setInterval(() => tick(), 60000);
-  await tick();
+  await tick(book ? "" : "check");
 }
 async function cli() {
   const [command, core, group] = process.argv.slice(2);

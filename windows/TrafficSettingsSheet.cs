@@ -114,25 +114,6 @@ internal sealed class TrafficSettingsSheet : Sheet {
         MakeBox(box, 500 - inset - boxWidth, y, boxWidth, initial);
     }
 
-    void MakeBox(TextBox box, int x, int y, int width, string initial) {
-        var panel = new Panel { BackColor = Theme.Paper };
-        Controls.Add(panel);
-        panel.Place(x, y, width, 32);
-        panel.Paint += (s, e) => {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            Theme.Box(e.Graphics, panel.ClientRectangle, Ui.Px(8), Theme.Surface, box.Focused ? Theme.Clay : Theme.Line);
-        };
-        panel.Controls.Add(box);
-        box.Place(10, 6, width - 20, 20);
-        box.BorderStyle = BorderStyle.None;
-        box.BackColor = Theme.Surface;
-        box.ForeColor = Theme.Ink;
-        box.Font = Theme.NumberSmall;
-        box.Text = initial ?? "";
-        box.GotFocus += (s, e) => panel.Invalidate();
-        box.LostFocus += (s, e) => panel.Invalidate();
-    }
-
     void UpdateMode() {
         bool monthly = modeSelect.SelectedValue == Monthly;
         resetLabel.Visible = subResetBox.Parent.Visible = monthly;

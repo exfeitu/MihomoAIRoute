@@ -25,24 +25,17 @@ function render(records, scoped = true) {
     ");\n}\n"
   );
 }
-function cycle(date) {
-  const d = new Date(date);
-  d.setHours(3, 0, 0, 0);
-  if (d > date) d.setDate(d.getDate() - 1);
-  return +d;
-}
-function jobs(rows, state, manual = "", now = Date.now()) {
+function jobs(rows, state, task) {
+  if (!task) return null;
   const cache = new Map((state.results || []).map((r) => [r.id, r]));
   const needsTest = (r) =>
     !cache.has(r.id) ||
     (state.revisions && state.revisions[r.id] !== r.revision);
   const changed = rows.some(needsTest) || cache.size !== rows.length;
-  if (manual === "full" || !state.full || state.full < cycle(now))
-    return { kind: "full", rows };
-  if (manual === "top" || !state.top || now - state.top >= 21600000) {
+  if (task === "full") return { kind: "full", rows };
+  if (task === "top") {
     const selected = rows.filter((x) => cache.get(x.id)?.score || needsTest(x));
     if (selected.length) return { kind: "top", rows: selected };
-    return { kind: "full", rows };
   }
   if (changed) return { kind: "delta", rows: rows.filter(needsTest) };
   return null;

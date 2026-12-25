@@ -345,6 +345,39 @@ test("legacy SQLite migration, queryReport, CSV export, and retention pruning", 
   assert.ok(!csv.includes("direct"));
 });
 
+test("wheel ranges keep trend, summary, rankings and export on the same interval", (t) => {
+  const db = openDb(":memory:");
+  t.after(() => db.close());
+  const end = new Date(2027, 0, 5).getTime() / 1000;
+  for (const [days, expected] of [[7, 1], [30, 1], [90, 3], [730, 23], [3650, 115]]) {
+    const start = new Date(2027, 0, 5 - days).getTime() / 1000;
+    const rows = [start - 300, start, end - 300, end].map((slot, i) => ({
+      slot, day: localDay(slot), kind: "proxy", sub: "S" + days, grp: "G", app: "app" + i,
+      host: "", node: "", d: 2 ** i, u: 1, mult: 1,
+    }));
+    flushPending(db, rows, 0, end);
+    const q = { fromSec: start, toSec: end, sub: "S" + days };
+    const r = queryReport(db, q);
+    assert.equal(r.step, expected * 86400);
+    assert.ok(r.trend.length <= 32);
+    assert.equal(r.trend[0].d, 2);
+    assert.equal(r.trend.at(-1).d, 4);
+    assert.equal(r.trend.reduce((n, bin) => n + bin.d + bin.u, 0), 8);
+    assert.equal(r.summary.proxyTotal, 8);
+    assert.equal(r.filteredTotal, 8);
+    const csv = buildCsv(db, q);
+    assert.match(csv, /app1/);
+    assert.match(csv, /app2/);
+    assert.doesNotMatch(csv, /app0|app3/);
+  }
+  const fine = queryReport(db, { fromSec: end - 900, toSec: end, sub: "S7" });
+  assert.equal(fine.trend.length, 3);
+  assert.equal(fine.trend[2].d, 4);
+  const offset = queryReport(db, { fromSec: end - 14700, toSec: end - 300 });
+  assert.equal(offset.trend[0].ts, end - 14700);
+  assert.equal(offset.summary.proxyTotal, 0);
+});
+
 test("countdown is anchored to profile update, expiry is a separate limit", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "budget-profile-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

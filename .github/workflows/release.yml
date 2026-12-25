@@ -59,6 +59,7 @@ jobs:
       - run: npm test
       - run: npm run test:ui
       - run: npm run build
+      - run: powershell.exe -NoProfile -File test/CLI.ps1
 
       - name: Package Windows x64
         run: |
@@ -67,7 +68,7 @@ jobs:
           }
           # Only ship these files. An existing installation can also contain private runtime data.
           $files = @(
-            'dist/MihomoAIRoute.exe', 'dist/engine.cjs', 'dist/node.exe',
+            'dist/MihomoAIRoute.exe', 'dist/airoute.exe', 'dist/engine.cjs', 'dist/node.exe',
             'dist/LICENSE.txt', 'dist/node-LICENSE.txt', 'dist/yaml-LICENSE.txt', 'dist/README.md'
           )
           $zip = "MihomoAIRoute-v$env:APP_VERSION-win-x64.zip"

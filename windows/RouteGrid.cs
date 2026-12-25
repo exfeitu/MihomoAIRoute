@@ -2,18 +2,17 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 
-internal sealed class RouteGrid : DataGridView {
+internal sealed class RouteGrid : PaperGrid {
     readonly bool history;
     int hover=-1;
     internal Action<int> Details;
     internal RouteGrid(Control host,bool isHistory){
         history=isHistory;
         AccessibleName=history?"检测历史":"节点排名";
-        DoubleBuffered=true;
         ReadOnly=true;
         BorderStyle=BorderStyle.None;
         BackgroundColor=Theme.Paper;
-        GridColor=Color.FromArgb(232,230,222);
+        GridColor=Theme.Line;
         CellBorderStyle=DataGridViewCellBorderStyle.None;
         ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None;
         ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
@@ -24,14 +23,13 @@ internal sealed class RouteGrid : DataGridView {
         MultiSelect = false;
         AllowUserToResizeRows = AllowUserToResizeColumns = AllowUserToAddRows = AllowUserToDeleteRows = false;
         EnableHeadersVisualStyles = false;
-        ScrollBars = ScrollBars.Vertical;
         DefaultCellStyle = new DataGridViewCellStyle {
             Font = Theme.Body, ForeColor = Theme.Ink, BackColor = Theme.Paper, Padding = new Padding(6, 0, 6, 0),
             SelectionBackColor = Theme.Warm, SelectionForeColor = Theme.Ink, WrapMode = DataGridViewTriState.False
         };
         ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle {
-            BackColor = Theme.Paper, ForeColor = Theme.Quiet, Font = Theme.Small,
-            SelectionBackColor = Theme.Paper, SelectionForeColor = Theme.Quiet, Padding = new Padding(6, 0, 6, 0),
+            BackColor = Theme.Sand, ForeColor = Theme.Quiet, Font = Theme.Small,
+            SelectionBackColor = Theme.Sand, SelectionForeColor = Theme.Quiet, Padding = new Padding(6, 0, 6, 0),
             WrapMode = DataGridViewTriState.False
         };
         if(history){
@@ -71,9 +69,9 @@ internal sealed class RouteGrid : DataGridView {
         DefaultCellStyle.ForeColor=Theme.Ink;
         DefaultCellStyle.SelectionBackColor=Theme.Warm;
         DefaultCellStyle.SelectionForeColor=Theme.Ink;
-        ColumnHeadersDefaultCellStyle.BackColor=Theme.Paper;
+        ColumnHeadersDefaultCellStyle.BackColor=Theme.Sand;
         ColumnHeadersDefaultCellStyle.ForeColor=Theme.Quiet;
-        ColumnHeadersDefaultCellStyle.SelectionBackColor=Theme.Paper;
+        ColumnHeadersDefaultCellStyle.SelectionBackColor=Theme.Sand;
         ColumnHeadersDefaultCellStyle.SelectionForeColor=Theme.Quiet;
         Invalidate();
     }
@@ -91,6 +89,7 @@ internal sealed class RouteGrid : DataGridView {
         if(width<430)return;
         int[] sizes=history?
             (width<730?new[]{184,0,54,76,76}:new[]{200,0,126,145,148}):
+            width>=778 && width<925 ? new[]{46,0,50,70,74,74,Math.Min(186,width/5),106,46} :
             new[]{width<650?44:54,0,width>=720?58:-1,width<650?60:76,width<650?72:84,width>=620?84:-1,
                 width>=925?Math.Min(248,width/5):-1,width<650?94:124,width<650?42:54};
         if(history&&width<730){
@@ -120,7 +119,8 @@ internal sealed class RouteGrid : DataGridView {
     void StyleRow(object sender,DataGridViewCellFormattingEventArgs e){
         if(e.RowIndex<0)return;
         var style=e.CellStyle;
-        if(hover==e.RowIndex)style.BackColor=Theme.Sand;
+        style.BackColor=hover==e.RowIndex?Theme.Sand:Theme.Paper;
+        style.ForeColor=Theme.Ink;
         if(history)return;
         string value=Convert.ToString(e.Value);
         if(value=="—")style.ForeColor=Theme.Quiet;
@@ -133,11 +133,11 @@ internal sealed class RouteGrid : DataGridView {
         }
     }
     void DrawCell(object sender,DataGridViewCellPaintingEventArgs e){
-        if(history || e.RowIndex<0){Theme.PaintCell(e);return;}
+        if(history || e.RowIndex<0){Theme.PaintCell(e,true,e.RowIndex<0?Theme.Line:Theme.RowRule);return;}
         string val=Convert.ToString(e.Value);
         bool failed=e.ColumnIndex==7&&IsFailure(val);
         bool arrow=e.ColumnIndex==8;
-        Theme.PaintCell(e,!failed&&!arrow);
+        Theme.PaintCell(e,!failed&&!arrow,Theme.RowRule);
         var r=e.CellBounds;
         if(failed)Theme.DrawWarning(e.Graphics,r,val);
         if(arrow){
@@ -159,7 +159,7 @@ internal sealed class RouteGrid : DataGridView {
         string pick=selected<0||reset?null:Rows[selected].Tag as string;
         int col=CurrentCell==null?1:CurrentCell.ColumnIndex;
         HoverRow(-1);
-        SuspendLayout();
+        BeginRows();
         try{
             Rows.Clear();
             for(int i=0;i<data.Length;i++)Rows[Rows.Add(data[i])].Tag=keys[i];
@@ -168,6 +168,6 @@ internal sealed class RouteGrid : DataGridView {
             if(current>=0)CurrentCell=Rows[current].Cells[Columns[col].Visible?col:1];
             else ClearSelection();
             if(Visible&&ClientSize.Height>ColumnHeadersHeight)FirstDisplayedScrollingRowIndex=restored>=0?restored:reset?0:Math.Max(0,Math.Min(first,RowCount-1));
-        }finally{ResumeLayout();}
+        }finally{EndRows();}
     }
 }

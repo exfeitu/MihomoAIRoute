@@ -1,6 +1,6 @@
 {
   "name": "mihomoairoute",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Windows tray monitor for Clash Party AI routing",
   "scripts": {
     "test": "node --test",
@@ -11,6 +11,7 @@
   "license": "MIT",
   "type": "commonjs",
   "dependencies": {
+    "croner": "^9.1.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

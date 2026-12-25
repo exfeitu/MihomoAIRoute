@@ -10,54 +10,60 @@ internal static class Theme {
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     internal static bool Dark { get; private set; }
-    internal static Color Paper, Surface, Sand, Line, Ink, Quiet, Clay, Warm,
-        Green, GreenSoft, Red, RedSoft, Blue, Amber;
-    internal static Color DownloadBar, UploadBar, DownloadText, UploadText, SectionRule, RowRule;
+    internal static Color Sidebar, Selected, Paper, Surface, Sand, Line, Ink, Quiet, Clay, Warm,
+        Green, GreenSoft, Red, RedSoft, Primary, Amber;
+    internal static Color DownloadBar, UploadBar, DownloadText, UploadText, SectionRule, RowRule, ScrollThumb;
 
     static Theme() { SetDark(false); }
 
     internal static void SetDark(bool dark) {
         Dark = dark;
         if (dark) {
-            Paper = Hex("191816");
-            Surface = Hex("23211E");
-            Sand = Hex("2D2A26");
-            Line = Hex("3E3A34");
+            Sidebar = Hex("191816");
+            Selected = Hex("493328");
+            Paper = Hex("232220");
+            Surface = Hex("2E2D2A");
+            Sand = Hex("302F2C");
+            Line = Hex("494742");
             Ink = Hex("F5F3EE");
-            Quiet = Hex("B4AEA2");
-            Clay = Hex("E58262");
-            Warm = Hex("3A2821");
+            Quiet = Hex("BDB9AF");
+            Clay = Hex("F09A79");
+            Warm = Hex("402E26");
             Green = Hex("5ED19B");
             GreenSoft = Hex("1D3329");
             Red = Hex("EC7668");
             RedSoft = Hex("3A221F");
-            Blue = Hex("8FA9FA");
+            Primary = Hex("E68A67");
             Amber = Hex("F0AE4A");
             DownloadBar = DownloadText = Hex("60EFBA");
             UploadBar = Hex("546BE1");
             UploadText = Hex("A3BAFF");
-            SectionRule = Hex("706B61");
-            RowRule = Hex("504D48");
+            SectionRule = Hex("77736A");
+            RowRule = Hex("494742");
+            ScrollThumb = Hex("939087");
         } else {
+            Sidebar = Hex("F2F0E9");
+            Selected = Hex("F0DFD2");
             Paper = Hex("FAF9F5");
             Surface = Hex("FFFFFF");
-            Sand = Hex("EFECE4");
+            Sand = Hex("EFEDE6");
             Line = Hex("DFDCD2");
             Ink = Hex("141413");
-            Quiet = Hex("524F48");
-            Clay = Hex("C2522E");
+            Quiet = Hex("58564F");
+            Clay = Hex("A34324");
             Warm = Hex("F6E7DD");
             Green = Hex("1D6A48");
             GreenSoft = Hex("E5F3EC");
             Red = Hex("B03326");
             RedSoft = Hex("FBEAE7");
-            Blue = Hex("3453A6");
+            Primary = Hex("BF502D");
             Amber = Hex("B36B14");
             DownloadBar = Hex("009B77");
             DownloadText = Hex("006A54");
             UploadBar = UploadText = Hex("23377F");
             SectionRule = Hex("A7A297");
-            RowRule = Hex("CFCBC1");
+            RowRule = Hex("D9D6CD");
+            ScrollThumb = Hex("89857B");
         }
     }
 
@@ -82,7 +88,7 @@ internal static class Theme {
     static Color Hex(string s) { return ColorTranslator.FromHtml("#" + s); }
     internal static readonly Font Body = Face(14), Small = Face(13), Tiny = Face(12), Medium = Face(14, true),
         Em = Face(16, true), Heading = Face(19, true), Metric = Face(22, false, "Segoe UI Semibold"),
-        Brand = Face(20, false, "Georgia"), Number = Face(14, false, "Segoe UI"),
+        Brand = Face(15, false, "Segoe UI Semibold"), Number = Face(14, false, "Segoe UI"),
         NumberSmall = Face(13, false, "Segoe UI");
 
     static Font Face(float size, bool bold = false, string family = "Microsoft YaHei UI") {
@@ -137,7 +143,7 @@ internal static class Theme {
         var rect = e.CellBounds;
         var style = e.CellStyle;
         bool selected = !header && (e.State & DataGridViewElementStates.Selected) != 0;
-        using (var bg = new SolidBrush(selected ? style.SelectionBackColor : style.BackColor))
+        using (var bg = new SolidBrush(selected ? Warm : style.BackColor))
             e.Graphics.FillRectangle(bg, rect);
         using (var rule = new Pen(ruleColor ?? (header ? Line : Color.FromArgb(140, Line))))
             e.Graphics.DrawLine(rule, rect.Left, rect.Bottom - 1, rect.Right - 1, rect.Bottom - 1);
@@ -146,7 +152,7 @@ internal static class Theme {
                 style.Alignment == DataGridViewContentAlignment.MiddleCenter ? StringAlignment.Center : StringAlignment.Near;
             rect.Inflate(-Ui.Px(align == StringAlignment.Center ? 2 : 8), 0);
             Ui.Text(e.Graphics, Convert.ToString(e.FormattedValue), style.Font, rect,
-                selected ? style.SelectionForeColor : style.ForeColor, align);
+                selected ? Ink : style.ForeColor, align);
         }
         e.Handled = true;
     }
@@ -173,9 +179,57 @@ internal static class Theme {
             pen.StartCap = pen.EndCap = LineCap.Round;
             pen.LineJoin = LineJoin.Round;
             switch (kind) {
+                case "nodes":
+                    g.DrawLine(pen, 5, 4, 11, 4); g.DrawLine(pen, 4, 6, 7, 11); g.DrawLine(pen, 12, 6, 9, 11);
+                    g.DrawEllipse(pen, 1, 2, 4, 4); g.DrawEllipse(pen, 11, 2, 4, 4); g.DrawEllipse(pen, 6, 10, 4, 4);
+                    break;
+                case "history":
+                    g.DrawArc(pen, 2, 2, 12, 12, 199, 304);
+                    g.DrawLines(pen, new[] { new Point(1, 2), new Point(1, 6), new Point(5, 6) });
+                    g.DrawLines(pen, new[] { new Point(8, 5), new Point(8, 8), new Point(10, 10) });
+                    break;
+                case "traffic":
+                    g.DrawLine(pen, 2, 13, 2, 9); g.DrawLine(pen, 6, 13, 6, 4);
+                    g.DrawLine(pen, 10, 13, 10, 7); g.DrawLine(pen, 14, 13, 14, 2);
+                    break;
+                case "panel":
+                    using (var frame = new GraphicsPath()) {
+                        frame.AddArc(1,2,4,4,180,90); frame.AddArc(11,2,4,4,270,90);
+                        frame.AddArc(11,10,4,4,0,90); frame.AddArc(1,10,4,4,90,90);
+                        frame.CloseFigure();
+                        g.DrawPath(pen,frame);
+                    }
+                    g.DrawLine(pen, 6, 2, 6, 14);
+                    break;
+                case "settings":
+                    for (int i = 0; i < 3; i++) {
+                        int cy = 3 + i * 5, cx = i == 1 ? 5 : 11;
+                        g.DrawLine(pen, 1, cy, cx-2, cy); g.DrawLine(pen, cx+2, cy, 15, cy);
+                        g.DrawEllipse(pen, cx-1.8f, cy-1.8f, 3.6f, 3.6f);
+                    }
+                    break;
+                case "spark":
+                    using (var star = new GraphicsPath()) {
+                        star.AddBezier(8, 0, 9, 5, 11, 7, 16, 8);
+                        star.AddBezier(16, 8, 11, 9, 9, 11, 8, 16);
+                        star.AddBezier(8, 16, 7, 11, 5, 9, 0, 8);
+                        star.AddBezier(0, 8, 5, 7, 7, 5, 8, 0);
+                        g.FillPath(brush, star);
+                    }
+                    break;
+                case "folder":
+                    g.DrawPolygon(pen, new[] { new Point(1,3),new Point(6,3),new Point(8,5),new Point(15,5),new Point(15,13),new Point(1,13) });
+                    break;
+                case "export":
+                    g.DrawLine(pen, 8, 1, 8, 10);
+                    g.DrawLines(pen, new[] { new Point(5,7),new Point(8,10),new Point(11,7) });
+                    g.DrawLines(pen, new[] { new Point(2,11),new Point(2,14),new Point(14,14),new Point(14,11) });
+                    break;
                 case "scan":
-                    g.DrawArc(pen, 2, 2, 12, 12, -52, 293);
-                    g.DrawLines(pen, new[] { new Point(10, 4), new Point(13, 3), new Point(13, 0) });
+                    g.DrawArc(pen, 2, 2, 12, 12, 190, 146);
+                    g.DrawArc(pen, 2, 2, 12, 12, 10, 146);
+                    g.DrawLines(pen, new[] { new Point(10, 6), new Point(14, 6), new Point(14, 2) });
+                    g.DrawLines(pen, new[] { new Point(6, 10), new Point(2, 10), new Point(2, 14) });
                     break;
                 case "pause": pen.Width = 2.2f; g.DrawLine(pen, 5, 3, 5, 13); g.DrawLine(pen, 11, 3, 11, 13); break;
                 case "play": g.FillPolygon(brush, new[] { new Point(4, 2), new Point(14, 8), new Point(4, 14) }); break;
@@ -184,13 +238,18 @@ internal static class Theme {
                 case "tick": g.DrawLines(pen, new[] { new Point(2, 8), new Point(6, 12), new Point(14, 4) }); break;
                 case "next": g.DrawLines(pen, new[] { new Point(6, 3), new Point(11, 8), new Point(6, 13) }); break;
                 case "moon":
-                    g.DrawArc(pen, 3, 2, 11, 11, 55, 230);
-                    g.DrawArc(pen, 6, 3, 8, 9, 100, 150);
+                    using(var crescent = new GraphicsPath()) {
+                        crescent.AddBezier(7,1.5f,-1,3,0,14,8,14);
+                        crescent.AddBezier(8,14,11,14,13,12,14,9);
+                        crescent.AddBezier(14,9,9,10,5,6,7,1.5f);
+                        crescent.CloseFigure();
+                        g.DrawPath(pen,crescent);
+                    }
                     break;
                 case "sun":
-                    g.DrawEllipse(pen, 5, 5, 6, 6);
-                    g.DrawLine(pen, 8, 1, 8, 3); g.DrawLine(pen, 8, 13, 8, 15);
-                    g.DrawLine(pen, 1, 8, 3, 8); g.DrawLine(pen, 13, 8, 15, 8);
+                    g.DrawEllipse(pen, 4.7f, 4.7f, 6.6f, 6.6f);
+                    g.TranslateTransform(8,8);
+                    for(int i=0;i<8;i++){g.DrawLine(pen,0,6,0,7.2f);g.RotateTransform(45);}
                     break;
             }
         }
@@ -267,16 +326,39 @@ internal sealed class OutletButton : Button {
         Ui.Canvas(g);
         int w = Ui.Dip(Width), h = Ui.Dip(Height);
         g.Clear(Theme.Paper);
-        if (Enabled && hot) Theme.Box(g, new Rectangle(0, 0, w, h), 8, Theme.Sand, Theme.Sand);
-        if (Focused && ShowFocusCues) Theme.Box(g, new Rectangle(0, 0, w, h), 8, Theme.Warm, Theme.Clay);
-        Ui.Caption(g, caption, Theme.Small, new Rectangle(8, 3, w - 16, 20), Theme.Quiet);
-        Ui.Caption(g, Text, Font, new Rectangle(8, 23, w - (Enabled ? 38 : 16), 26), Theme.Ink);
-        if (Enabled) Theme.Glyph(g, "next", w - 24, (h - 16) / 2, hot ? Theme.Clay : Theme.Quiet);
+        bool compact = w < 305;
+        int pad = compact ? 12 : 16, x = compact ? pad : 60;
+        Color bg = hot && Enabled ? Theme.Sand : Theme.Paper;
+        Theme.Box(g, new Rectangle(0,0,w,h), 12, bg, Focused && ShowFocusCues ? Theme.Clay : Theme.Line);
+        if (!compact) {
+            bool gemini = service == "Gemini";
+            using (var bubble = new SolidBrush(gemini ? Theme.Warm : Theme.GreenSoft))
+                g.FillEllipse(bubble, pad, h/2 - 16, 32, 32);
+            Theme.Glyph(g, gemini ? "spark" : "nodes", pad+8, h/2-8, gemini ? Theme.Clay : Theme.Green);
+        }
+        Ui.Caption(g, caption, Theme.Small, new Rectangle(x,h/2-22,w-x-28,20), Theme.Quiet);
+        Ui.Caption(g, Text, compact ? Theme.Medium : Font, new Rectangle(x,h/2-1,w-x-(Enabled ? 30 : 12),24), Theme.Ink);
+        if (Enabled) Theme.Glyph(g, "next", w - 26, h/2 - 8, hot ? Theme.Ink : Theme.Quiet);
     }
 }
 
 internal class PaperButton : Button {
     readonly string style;
+    internal bool InSidebar;
+    internal string CountLabel;
+    void PaintNavigation(Graphics g, int w, int h) {
+        bool iconOnly = w < 60;
+        Color bg = InSidebar ? Theme.Sidebar : Theme.Paper;
+        Color fill = active || pressed ? Theme.Selected : hot ? (InSidebar ? Theme.Line : Theme.Sand) : bg;
+        Color fg = active || hot ? Theme.Ink : Theme.Quiet;
+        g.Clear(bg);
+        Theme.Box(g, new Rectangle(0,0,w,h), 9, fill, Focused && ShowFocusCues ? Theme.Clay : fill);
+        Theme.Glyph(g, glyph, iconOnly ? (w-16)/2 : 11, (h-16)/2, active ? Theme.Clay : fg);
+        if (iconOnly) return;
+        Ui.Caption(g, Text, active ? Theme.Medium : Font, new Rectangle(36, 0, w-40, h), fg);
+        if (!String.IsNullOrEmpty(CountLabel))
+            Ui.Caption(g, CountLabel, Theme.NumberSmall, new Rectangle(w-41,0,31,h), Theme.Quiet, StringAlignment.Far);
+    }
     bool hot, pressed, active;
     string glyph;
     internal bool Active {
@@ -303,42 +385,45 @@ internal class PaperButton : Button {
         var g = e.Graphics;
         Ui.Canvas(g);
         int width = Ui.Dip(Width), height = Ui.Dip(Height);
+        if (style == "nav") { PaintNavigation(g,width,height); return; }
         bool primary = style == "primary", tab = style == "tab", wire = style == "outline", chip = style == "chip",
             toggle = style == "toggle" || AccessibleRole == AccessibleRole.CheckButton;
-        Color fg = !Enabled ? Theme.Quiet : primary ? (Theme.Dark ? Theme.Paper : Color.White) : chip ? Theme.Clay : tab && !active ? Theme.Quiet : Theme.Ink;
+        Color fg = !Enabled ? Theme.Quiet : primary ? Theme.Paper : chip || (tab && active) ? Theme.Clay : tab && !active ? Theme.Quiet : Theme.Ink;
         Color bg = Parent != null ? Parent.BackColor : Theme.Paper;
         if (wire) bg = active ? Theme.Warm : Theme.Surface;
+        if (tab && active) bg = Theme.Selected;
         if (chip) bg = Theme.Warm;
         if (hot && Enabled) bg = pressed ? Theme.Line : Theme.Sand;
-        if (primary) bg = !Enabled ? Theme.Sand : hot ? Color.FromArgb(165, 68, 40) : Theme.Clay;
+        if (primary) bg = !Enabled ? Theme.Sand : hot ? Theme.Clay : Theme.Primary;
         g.Clear(Parent != null ? Parent.BackColor : Theme.Paper);
         var bounds = new Rectangle(0, 0, width, height);
-        if (tab) bounds.Inflate(0, -4);
-        Theme.Box(g, bounds, 8, bg, (wire || chip) ? (active ? Theme.Clay : Theme.Line) : bg);
-        if (tab && active) using (var p = new Pen(Theme.Clay, 2)) g.DrawLine(p, 8, height - 2, width - 8, height - 2);
+        if (tab) bounds.Inflate(0, -2);
+        Color edge = wire || chip ? (active ? Theme.Clay : Theme.Line) : bg;
+        if (Focused && ShowFocusCues) edge = primary ? Theme.Ink : Theme.Clay;
+        Theme.Box(g, bounds, primary ? height/2 : 9, bg, edge);
         var font = tab && active ? Theme.Medium : Font;
         int w = Ui.Dip(TextRenderer.MeasureText(Text, font, Size.Empty, TextFormatFlags.NoPadding).Width);
         bool trailing = glyph == "down";
         int iw = String.IsNullOrEmpty(glyph) ? 0 : Text.Length == 0 ? 16 : 22;
-        int x = trailing ? 10 : Math.Max(4, (width - w - iw) / 2);
+        int x = style == "row" ? 12 : trailing ? 10 : Math.Max(4, (width - w - iw) / 2);
         if (iw > 0) Theme.Glyph(g, glyph, trailing ? width - 22 : x, (height - 16) / 2, trailing ? Theme.Quiet : fg);
         var rect = trailing
             ? new Rectangle(10, 0, Math.Max(10, width - 34), height)
             : iw == 0 && !toggle
                 ? new Rectangle(4, 0, width - 8, height)
                 : new Rectangle(x + iw, 0, width - x - iw - 2, height);
+        if (style == "row") Theme.Glyph(g, "next", width - 26, height/2 - 8, Theme.Quiet);
         if (toggle) {
             rect = new Rectangle(12, 0, width - 72, height);
-            Theme.Box(g, new Rectangle(width - 50, height / 2 - 11, 39, 22), 10, active ? Theme.Clay : Theme.Quiet, active ? Theme.Clay : Theme.Quiet);
+            Theme.Box(g, new Rectangle(width - 50, height / 2 - 11, 39, 22), 10, active ? Theme.Green : Theme.Quiet, active ? Theme.Green : Theme.Quiet);
             g.FillEllipse(Brushes.White, width - (active ? 30 : 47), height / 2 - 8, 16, 16);
         }
         var align = (iw == 0 && !toggle && !trailing) ? StringAlignment.Center : StringAlignment.Near;
         if (Text.Length > 0) Ui.Caption(g, Text, font, rect, fg, align);
-        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(new Rectangle(0, 0, width, height), -4, -4), fg, bg);
     }
 }
 
-// Modern Claude-style custom dropdown replacing native WinForms ComboBox
+// Shared keyboard-accessible picker.
 internal sealed class PaperSelect : Control {
     readonly List<string> items = new List<string>();
     readonly ContextMenuStrip menu = Theme.Menu();
@@ -427,81 +512,5 @@ internal sealed class PaperSelect : Control {
     protected override void Dispose(bool disposing) {
         if (disposing) menu.Dispose();
         base.Dispose(disposing);
-    }
-}
-
-// Claude-style segmented control for time ranges
-internal sealed class SegmentedBar : Control {
-    readonly string[] keys, labels;
-    int selectedIndex;
-    int hoverIndex = -1;
-    internal Action<string> SelectionChanged;
-
-    internal SegmentedBar(Control host, string[] keys, string[] labels, int initialIndex = 0) {
-        this.keys = keys;
-        this.labels = labels;
-        selectedIndex = initialIndex;
-        AccessibleName = "时间范围，" + labels[selectedIndex];
-        Font = Theme.Small;
-        Cursor = Cursors.Hand;
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
-        host.Controls.Add(this);
-    }
-
-    int HitTest(int x) {
-        x = Ui.Dip(x);
-        if (keys.Length == 0 || Ui.Dip(Width) <= 6) return -1;
-        float segW = (float)(Ui.Dip(Width) - 6) / keys.Length;
-        int idx = (int)((x - 3) / segW);
-        return idx >= 0 && idx < keys.Length ? idx : -1;
-    }
-
-    protected override void OnMouseMove(MouseEventArgs e) {
-        base.OnMouseMove(e);
-        int idx = HitTest(e.X);
-        if (idx != hoverIndex) { hoverIndex = idx; Invalidate(); }
-    }
-    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hoverIndex = -1; Invalidate(); }
-    protected override void OnMouseClick(MouseEventArgs e) {
-        base.OnMouseClick(e);
-        if (e.Button == MouseButtons.Left) SelectRange(HitTest(e.X));
-    }
-
-    internal void SelectRange(int idx) {
-        if (idx < 0 || idx >= keys.Length || idx == selectedIndex) return;
-        selectedIndex = idx;
-        AccessibleName = "时间范围，" + labels[idx];
-        Invalidate();
-        if (SelectionChanged != null) SelectionChanged(keys[idx]);
-    }
-
-    protected override bool ProcessCmdKey(ref Message msg, Keys key) {
-        if (key == Keys.Left || key == Keys.Right) {
-            SelectRange(selectedIndex + (key == Keys.Left ? -1 : 1));
-            return true;
-        }
-        return base.ProcessCmdKey(ref msg, key);
-    }
-    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-
-    protected override void OnPaint(PaintEventArgs e) {
-        var g = e.Graphics;
-        Ui.Canvas(g);
-        int width = Ui.Dip(Width), height = Ui.Dip(Height);
-        g.Clear(Parent != null ? Parent.BackColor : Theme.Paper);
-        Theme.Box(g, new Rectangle(0, 0, width, height), 8, Theme.Sand, Theme.Sand);
-        if (keys.Length == 0) return;
-        float segW = (float)(width - 6) / keys.Length;
-        for (int i = 0; i < keys.Length; i++) {
-            var r = new Rectangle((int)(3 + i * segW), 3, Math.Max(10, (int)segW), height - 6);
-            if (i == selectedIndex) {
-                Theme.Box(g, r, 6, Theme.Surface, Focused && ShowFocusCues ? Theme.Clay : Theme.Line);
-            }
-            Color fg = i == selectedIndex ? Theme.Ink : i == hoverIndex ? Theme.Ink : Theme.Quiet;
-            Font f = i == selectedIndex ? Theme.Medium : Font;
-            Ui.Caption(g, labels[i], f, r, fg, StringAlignment.Center);
-        }
     }
 }

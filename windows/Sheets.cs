@@ -64,13 +64,79 @@ internal class Sheet : Form {
         form.Field("检测结果",result,308);
         return form;
     }
-    internal static Sheet Settings(string dataPath,string keyPath,Action onRebind=null){
-        var form=new Sheet("监测设置",onRebind!=null?424:376,"完成",false);
-        form.Field("检查订阅变化","每分钟",66);
-        form.Field("复测优先节点","每 6 小时",98);
-        form.Field("全量检测","每天 03:00",130);
-        var toggle=new PaperButton(form,"登录时启动","outline","",()=>{});
-        toggle.Place(26,181,428,44);
+    protected void MakeBox(TextBox box, int x, int y, int width, string initial) {
+        var panel = new Panel { BackColor = Theme.Paper };
+        Controls.Add(panel);
+        panel.Place(x, y, width, 32);
+        panel.Paint += (s, e) => {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            Theme.Box(e.Graphics, panel.ClientRectangle, Ui.Px(8), Theme.Surface, box.Focused ? Theme.Clay : Theme.Line);
+        };
+        panel.Controls.Add(box);
+        box.Place(10, 6, width - 20, 20);
+        box.BorderStyle = BorderStyle.None;
+        box.BackColor = Theme.Surface;
+        box.ForeColor = Theme.Ink;
+        box.Font = Theme.NumberSmall;
+        box.Text = initial ?? "";
+        box.GotFocus += (s, e) => panel.Invalidate();
+        box.LostFocus += (s, e) => panel.Invalidate();
+    }
+
+    internal static Sheet Settings(string dataPath,string keyPath,ScheduleRequest request,Action onRebind=null){
+        var form=new Sheet("监测设置",onRebind!=null?468:418,"完成",false);
+        var keys=new[]{"check","top","full"};
+        var titles=new[]{"检查订阅变化","复测优先节点","全量检测"};
+        var edits=new PaperButton[3];
+        var runs=new PaperButton[3];
+        var info=Theme.Label(form,"正在读取计划…",Theme.Small,Theme.Quiet);
+        info.Place(26,58,428,24);
+        for(int i=0;i<keys.Length;i++){
+            int index=i, y=94+i*44;
+            Theme.Label(form,titles[i],Theme.Body,Theme.Ink).Place(26,y,123,34);
+            var edit=edits[i]=new PaperButton(form,"加载中","outline","down",null);
+            edit.Place(151,y,205,34);
+            var run=runs[i]=new PaperButton(form,"执行一次","plain","",null);
+            run.Place(364,y,90,34);
+            run.AccessibleName="执行一次"+titles[i];
+            edit.Enabled=run.Enabled=false;
+            edit.Click+=(s,e)=>{
+                using(var editor=new ScheduleSheet(titles[index],keys[index],(ScheduleRule)edit.Tag,request)){
+                    if(editor.ShowDialog(form)==DialogResult.OK){
+                        edit.Tag=editor.Saved;
+                        edit.Text=editor.Saved.Caption;
+                        edit.AccessibleName=titles[index]+"，"+edit.Text;
+                        info.Text=titles[index]+"计划已保存，立即生效。";
+                        info.ForeColor=Theme.Green;
+                    }
+                }
+            };
+            run.Click+=async(s,e)=>{
+                form.Enabled=false;
+                var reply=await request("run",keys[index],null);
+                if(form.IsDisposed)return;
+                form.Enabled=true;
+                if(reply.error==null)form.Close();
+                else{info.ForeColor=Theme.Red;info.Text=reply.error;}
+            };
+        }
+        form.Shown+=async(s,e)=>{
+            var reply=await request("get",null,null);
+            if(form.IsDisposed)return;
+            if(reply.error!=null){info.ForeColor=Theme.Red;info.Text=reply.error;return;}
+            info.Text="点击时间修改计划，执行一次会立即开始检测。";
+            for(int i=0;i<keys.Length;i++){
+                var rule=reply.rules[keys[i]];
+                edits[i].Tag=rule;
+                edits[i].Text=rule.Caption;
+                edits[i].AccessibleName=titles[i]+"，"+rule.Caption;
+                edits[i].Enabled=runs[i].Enabled=true;
+            }
+        };
+        var divider = new Panel {BackColor=Theme.Line};
+        form.Controls.Add(divider);divider.Place(26,231,428,1);
+        var toggle=new PaperButton(form,"登录时启动","plain","",()=>{});
+        toggle.Place(26,236,428,44);
         using(var key=Registry.CurrentUser.OpenSubKey(keyPath))
             toggle.Active=key!=null&&key.GetValue("MihomoAIRoute")!=null;
         toggle.AccessibleRole=AccessibleRole.CheckButton;
@@ -91,17 +157,17 @@ internal class Sheet : Form {
                 Tell(form,"无法更改启动设置","请检查当前用户是否有权限修改 Windows 启动项。");
             }
         };
-        var local=new PaperButton(form,"打开本地数据目录","outline","",()=>{
+        var local=new PaperButton(form,"打开本地数据目录","row","folder",()=>{
             try{Process.Start("explorer.exe","\""+dataPath+"\"");}
             catch(System.ComponentModel.Win32Exception){Tell(form,"无法打开本地目录","请在文件资源管理器中打开程序目录下的 data 文件夹。");}
         });
-        local.Place(26,236,428,40);
+        local.Place(26,290,428,40);
         if(onRebind!=null){
-            var rebind=new PaperButton(form,"修改内核路径 / 重新绑定订阅","outline","",()=>{
+            var rebind=new PaperButton(form,"修改内核路径 / 重新绑定订阅","row","nodes",()=>{
                 form.Close();
                 onRebind();
             });
-            rebind.Place(26,286,428,40);
+            rebind.Place(26,340,428,40);
         }
         return form;
     }

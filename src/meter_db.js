@@ -363,35 +363,29 @@ function queryReport(db, params = {}) {
     }
   }
 
-  // Build trend bins
-  const spanHours = (toSec - fromSec) / 3600;
-  const step = spanHours <= 1.5 ? 300 : spanHours <= 36 ? 3600 : 86400;
+  // Keep the number of columns readable, including for multi-year retention.
+  const span = toSec - fromSec;
+  const step = [300, 900, 1800, 3600, 10800].find(size => span <= size * 32)
+    || 86400 * Math.max(1, Math.ceil(span / (32 * 86400)));
   const bins = [];
   const binMap = new Map();
-  if (step === 86400) {
+  if (step >= 86400) {
+    // Group calendar days in local time, even across a daylight-saving transition.
     const cur = new Date(fromSec * 1000);
     cur.setHours(0, 0, 0, 0);
-    const endMs = toSec * 1000;
-    while (cur.getTime() < endMs && bins.length < 400) {
-      const key = localDay(Math.floor(cur.getTime() / 1000));
-      const bin = {
-        label: key.slice(5),
-        ts: Math.floor(cur.getTime() / 1000),
-        d: 0,
-        u: 0,
-      };
-      bins.push(bin);
-      binMap.set(key, bin);
+    let day = 0;
+    while (cur.getTime() < toSec * 1000) {
+      const ts = Math.floor(cur.getTime() / 1000);
+      const key = localDay(ts);
+      if (day % (step / 86400) === 0) bins.push({ label: key.slice(5), ts, d: 0, u: 0 });
+      binMap.set(key, bins[bins.length - 1]);
       cur.setDate(cur.getDate() + 1);
+      day++;
     }
   } else {
-    const startBucket = Math.floor(fromSec / step) * step;
-    for (let ts = startBucket; ts < toSec && bins.length < 400; ts += step) {
+    for (let ts = fromSec; ts < toSec; ts += step) {
       const dt = new Date(ts * 1000);
-      const label =
-        String(dt.getHours()).padStart(2, "0") +
-        ":" +
-        String(dt.getMinutes()).padStart(2, "0");
+      const label = (span > 86400 ? localDay(ts).slice(5) + " " : "") + String(dt.getHours()).padStart(2, "0") + ":" + String(dt.getMinutes()).padStart(2, "0");
       const bin = { label, ts, d: 0, u: 0 };
       bins.push(bin);
       binMap.set(ts, bin);
@@ -409,7 +403,7 @@ function queryReport(db, params = {}) {
       slot.d += Number(r.d) || 0;
       slot.u += Number(r.u) || 0;
     }
-    const key = step === 86400 ? r.day : Math.floor(r.slot / step) * step;
+    const key = step >= 86400 ? r.day : fromSec + Math.floor((r.slot - fromSec) / step) * step;
     const b = binMap.get(key);
     if (b) {
       b.d += Number(r.d) || 0;
