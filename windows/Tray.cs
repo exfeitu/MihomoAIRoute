@@ -203,7 +203,7 @@ class RouteTray : Form {
     }
 
     void Arrange() {
-        if (WindowState == FormWindowState.Minimized) return;
+        if (Disposing || IsDisposed || WindowState == FormWindowState.Minimized) return;
         int w = Ui.Dip(ClientSize.Width), h = Ui.Dip(ClientSize.Height);
         bool narrow = w < 750;
         sidebar = narrow ? 0 : (expanded ?? w >= 1040) ? 190 : 64;

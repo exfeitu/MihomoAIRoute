@@ -25,6 +25,7 @@ class Preview : RouteTray {
         form.Show();Application.DoEvents();
     }
     static void RenderShot(Control c,string name){
+        Console.WriteLine("Rendering " + name);
         Application.DoEvents();c.Refresh();
         using(var bitmap=new Bitmap(c.Width,c.Height)){
             c.DrawToBitmap(bitmap,new Rectangle(0,0,c.Width,c.Height));
@@ -348,6 +349,8 @@ class Preview : RouteTray {
         Require(FlagIcon.Prepare("线路 🇺🇸",out flag)=="线路 US" && flag==null,"inline flag fallback");
         Require(FlagIcon.Prepare("日本 · 东京",out flag)=="日本 · 东京" && flag==null,"plain name changed");
         Console.WriteLine("UI scale: {0:P0}",Ui.Scale);
+        // Start expanded even when the runner's desktop is narrower than the automatic breakpoint.
+        App.GetField("expanded",Flags).SetValue(this,true);
         Open(this);ClientSize=Ui.Size(1060,722);Data(42);CheckSize();
         Call("RefreshMeterStatus",new MeterStatus{status="running",sub="示例订阅",downSpeed=2457600,upSpeed=184320,today=new MeterSummary{proxyTotal=1610612736L}});
         RenderShot(this,"dashboard");
@@ -582,6 +585,8 @@ class Preview : RouteTray {
     [STAThread]
     public static void Main(string[] args){
         output=args[0];Directory.CreateDirectory(output);
+        // Report exceptions in the job log instead of opening a modal error dialog on the runner.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         try{
             using(var form=new Preview())form.Run();
