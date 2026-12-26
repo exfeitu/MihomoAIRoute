@@ -39,9 +39,14 @@ partial class RouteTray : Form {
     static readonly string[] pages = { "节点排名", "检测历史", "流量统计" };
     readonly PaperButton fold, appearance;
     readonly PaperButton full, top, settings, pause, nodes, records, traffic, filter;
-    readonly ContextMenuStrip filters = Theme.Menu(), tray = Theme.Menu();
+    readonly ContextMenuStrip filters = Theme.Menu();
+    readonly TrayMenu tray = new TrayMenu(), paletteMenu = new TrayMenu(172);
+    readonly System.Windows.Forms.Timer trayClick = new System.Windows.Forms.Timer();
+    Point trayAnchor;
+    IconPalette activePalette;
     readonly ToolStripMenuItem trayScan, trayTop, trayPause, trayRestart;
-    readonly ToolStripMenuItem trayToday, traySpeed, traySub, trayMeterPause;
+    readonly ToolStripMenuItem trayMeterPause;
+    readonly TrayMenu.InfoRow trayToday, traySpeed, traySub;
     readonly string[] modes = { "全部节点", "Gemini 候选", "普通 AI 候选", "未入选" };
     NodeRow[] shown = new NodeRow[0];
     MonitorUpdate current = new MonitorUpdate();
@@ -116,32 +121,40 @@ partial class RouteTray : Form {
         pause = new PaperButton(this, "暂停", "plain", "pause", TogglePause);
         pause.Enabled = full.Enabled = top.Enabled = false;
 
-        // Tray context menu
-        Theme.Item(tray, "打开面板", OpenPanel);
-        Theme.Item(tray, "打开流量账本", OpenTrafficLedger);
-        tray.Items.Add(new ToolStripSeparator());
-        trayToday = Theme.Item(tray, "今日代理: —", null); trayToday.Enabled = false;
-        traySpeed = Theme.Item(tray, "当前网速: ↓ 0 B/s  ↑ 0 B/s", null); traySpeed.Enabled = false;
-        traySub = Theme.Item(tray, "当前订阅: —", null); traySub.Enabled = false;
-        tray.Items.Add(new ToolStripSeparator());
-        trayMeterPause = Theme.Item(tray, "暂停流量记录", ToggleMeterPause);
-        Theme.Item(tray, "流量统计设置", () => { OpenTrafficLedger(); OpenTrafficSettings(); });
-        tray.Items.Add(new ToolStripSeparator());
-        trayScan = Theme.Item(tray, "全量检测", () => Send("full"));
-        trayTop = Theme.Item(tray, "复测优先节点", () => Send("top"));
-        trayPause = Theme.Item(tray, "暂停监测", TogglePause);
-        Theme.Item(tray, "监测设置", () => { OpenPanel(); Settings(); });
-        Theme.Item(tray, "Gemini 地区优先级", () => ChooseRegions(this));
-        Theme.Item(tray, "图标配色", () => ChooseIcon(this));
-        tray.Items.Add(new ToolStripSeparator());
-        Theme.Item(tray, "检查更新", () => UpdateLauncher.Open(this));
-        trayRestart = Theme.Item(tray, "重启应用", Restart);
-        Theme.Item(tray, "退出应用", Quit);
-        trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = false;
+        tray.AddRow("打开面板", OpenPanel);
+        tray.AddRow("打开流量账本", OpenTrafficLedger);
+        tray.Divide();
+        trayToday = tray.Info("今日代理");
+        traySpeed = tray.Info("当前网速");
+        traySub = tray.Info("当前订阅");
+        tray.Divide();
+        trayPause = tray.AddRow("自动监测", TogglePause);
+        trayMeterPause = tray.AddRow("流量记录", ToggleMeterPause);
+        tray.Divide();
+        trayTop = tray.AddRow("复测优先节点", () => Send("top"));
+        trayScan = tray.AddRow("全量检测", () => Send("full"));
+        tray.Divide();
+        tray.AddRow("监测设置", () => { OpenPanel(); Settings(); });
+        tray.AddRow("流量统计设置", () => { OpenTrafficLedger(); OpenTrafficSettings(); });
+        tray.AddRow("Gemini 地区优先级", () => ChooseRegions(this));
+        PopulatePalette(paletteMenu);
+        tray.AddRow("图标配色").DropDown = paletteMenu;
+        tray.Divide();
+        tray.AddRow("检查更新", () => UpdateLauncher.Open(this));
+        trayRestart = tray.AddRow("重启应用", Restart);
+        tray.AddRow("退出应用", Quit);
+        trayMeterPause.Enabled = trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = false;
 
         icon.Text = Text;
         icon.ContextMenuStrip = tray;
-        icon.DoubleClick += (s, e) => OpenPanel();
+        // 单击等到系统双击窗口结束，避免双击打开面板后又弹出菜单。
+        icon.MouseClick += TrayClick;
+        icon.MouseDoubleClick += TrayDoubleClick;
+        trayClick.Tick += (s, e) => {
+            trayClick.Stop();
+            if (!exitRequested && !tray.Visible) tray.OpenAt(trayAnchor);
+        };
+        tray.Opening += (s, e) => trayClick.Stop();
         FormClosing += (s, e) => {
             if (e.CloseReason == CloseReason.UserClosing && !exitRequested) { e.Cancel = true; Hide(); }
             else { Send("quit"); icon.Visible = false; }
@@ -173,14 +186,53 @@ partial class RouteTray : Form {
             if (trayImage != null) trayImage.Dispose();
             if (headerIcon != null) headerIcon.Dispose();
             if (windowIcon != null) windowIcon.Dispose();
-            hint.Dispose(); filters.Dispose(); tray.Dispose();
+            trayClick.Dispose(); hint.Dispose(); filters.Dispose(); tray.Dispose(); paletteMenu.Dispose();
             if (child != null) child.Dispose();
         }
         base.Dispose(disposing);
     }
 
+    void TrayClick(object sender, MouseEventArgs e) {
+        if (e.Button != MouseButtons.Left || exitRequested) return;
+        trayClick.Stop();
+        trayAnchor = Cursor.Position;
+        trayClick.Interval = SystemInformation.DoubleClickTime;
+        trayClick.Start();
+    }
+
+    void TrayDoubleClick(object sender, MouseEventArgs e) {
+        if (e.Button != MouseButtons.Left || exitRequested) return;
+        trayClick.Stop();
+        tray.Close();
+        OpenPanel();
+    }
+
+    void PopulatePalette(TrayMenu menu) {
+        foreach (var color in IconPalette.All) {
+            var choice = menu.AddRow(color.label, () => {
+                if (color == activePalette) return;
+                try {
+                    color.Save(Home);
+                } catch (Exception ex) {
+                    if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
+                    Sheet.Tell(this, "未能保存配色", "请检查 data 目录的写入权限后重试。");
+                    return;
+                }
+                ApplyIcon(color);
+            });
+            choice.Tag = color;
+        }
+        menu.Divide();
+        menu.AddRow("配色预览…", () => ChooseIcon(this));
+        menu.Opening += (s, e) => {
+            foreach (var item in menu.Items.OfType<ToolStripMenuItem>())
+                item.Checked = item.Tag == activePalette;
+        };
+    }
+
     // 先让三个使用者都指向新图标，再释放旧资源，避免反复切换时累积 Windows 图标句柄。
     void ApplyIcon(IconPalette color) {
+        activePalette = color;
         var oldWindow = windowIcon;
         var oldHeader = headerIcon;
         var oldTray = icon.Icon;
@@ -353,7 +405,8 @@ partial class RouteTray : Form {
     void Quit() {
         if (exitRequested) return;
         exitRequested = true; Send("quit"); status.Text = "等待当前请求结束…";
-        trayRestart.Enabled = trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = full.Enabled = top.Enabled = pause.Enabled = false;
+        trayClick.Stop();
+        trayMeterPause.Enabled = trayRestart.Enabled = trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = full.Enabled = top.Enabled = pause.Enabled = false;
         if (child == null || child.HasExited) Close();
     }
 
@@ -434,18 +487,19 @@ partial class RouteTray : Form {
         meterStatus = ms;
         meterPaused = ms.paused;
         if (Visible && sidebar == 190) Invalidate(new Rectangle(0, ClientSize.Height-Ui.Px(224), Ui.Px(sidebar), Ui.Px(118)));
-        trayMeterPause.Text = meterPaused ? "恢复流量记录" : "暂停流量记录";
+        trayMeterPause.Enabled = !stopped;
+        trayMeterPause.Checked = !stopped && !meterPaused;
         long todayTot = ms.today != null ? ms.today.proxyTotal : 0;
         long todayBill = ms.today != null ? ms.today.billTotal : 0;
-        trayToday.Text = "今日代理: " + Theme.FormatBytes(todayTot) + (todayBill != todayTot ? " (估 " + Theme.FormatBytes(todayBill) + ")" : "");
-        traySpeed.Text = "当前网速: ↓ " + Theme.FormatSpeed(ms.downSpeed) + "  ↑ " + Theme.FormatSpeed(ms.upSpeed);
-        if (ms.activeBudget != null && ms.activeBudget.usageKnown && !ms.activeBudget.expired && ms.activeBudget.totalBytes > 0) {
-            string rem = (ms.activeBudget.remainingBytes / 1073741824.0).ToString("0.0") + " GiB";
-            traySub.Text = "订阅: " + Truncate(ms.activeBudget.name, 12) + " · 剩 " + rem;
-        } else if (!string.IsNullOrEmpty(ms.sub)) {
-            traySub.Text = "当前订阅: " + Truncate(ms.sub, 18);
+        trayToday.UpdateValue(Theme.FormatBytes(todayTot) +
+            (todayBill != todayTot ? " (估 " + Theme.FormatBytes(todayBill) + ")" : ""));
+        traySpeed.UpdateValue("↓ " + Theme.FormatSpeed(ms.downSpeed) + "   ↑ " + Theme.FormatSpeed(ms.upSpeed));
+        var budget = ms.activeBudget;
+        if (budget != null && budget.usageKnown && !budget.expired && budget.totalBytes > 0) {
+            string rem = (budget.remainingBytes / 1073741824.0).ToString("0.0") + " GiB";
+            traySub.UpdateValue(budget.name, " · 剩 " + rem);
         } else {
-            traySub.Text = "当前订阅: 未识别";
+            traySub.UpdateValue(string.IsNullOrEmpty(ms.sub) ? "未识别" : ms.sub);
         }
 
         // NotifyIcon.Text strictly limited to 63 chars on .NET 4.8
@@ -454,11 +508,6 @@ partial class RouteTray : Form {
         icon.Text = tip;
 
         if (activePage == 2) trafficPanel.UpdateLiveSpeed(ms.downSpeed, ms.upSpeed);
-    }
-
-    static string Truncate(string s, int max) {
-        if (string.IsNullOrEmpty(s) || s.Length <= max) return s ?? "";
-        return s.Substring(0, max - 1) + "…";
     }
 
     static string Number(int n) { return n > 0 ? n.ToString() : "—"; }
@@ -497,7 +546,8 @@ partial class RouteTray : Form {
         if (exitRequested) return;
         current = u; paused = u.paused;
         pause.Text = paused ? "继续" : "暂停"; pause.Glyph = paused ? "play" : "pause";
-        trayPause.Text = paused ? "继续监测" : "暂停监测";
+        trayPause.Checked = !stopped && !paused;
+        if (stopped) trayMeterPause.Checked = trayMeterPause.Enabled = false;
         trayPause.Enabled = pause.Enabled = !stopped;
         trayScan.Enabled = trayTop.Enabled = full.Enabled = top.Enabled = !paused && !u.busy && !stopped && u.rows != null;
         profile.Text = u.profile ?? "";

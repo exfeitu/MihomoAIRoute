@@ -546,9 +546,59 @@ class Preview : RouteTray {
         Require(Text=="Clash AI Route" && Read<NotifyIcon>("icon").Text.StartsWith(Text),"window or tray name");
         Require(menu.Items[menu.Items.Count-2].Text=="重启应用" && menu.Items[menu.Items.Count-1].Text=="退出应用",
             "restart and exit order");
-        menu.Show(new Point(-30000,-30000));menu.Items[0].Select();RenderShot(menu,"tray");menu.Close();
+        CheckTrayMenu(menu);
         Console.WriteLine("Size, tab, filter, live update, traffic ledger and scroll checks passed.");
     }
+    void CheckTrayMenu(ContextMenuStrip menu){
+        Data(12);
+        var sample = new MeterStatus { status="running", sub="示例订阅", downSpeed=2457600, upSpeed=184320,
+            activeBudget=new MeterBudget { name="示例订阅", usageKnown=true, totalBytes=500L<<30, remainingBytes=487L<<30 },
+            today=new MeterSummary { proxyTotal=1610612736L, billTotal=1790612736L } };
+        Call("RefreshMeterStatus",sample);
+        var palette=menu.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text=="图标配色");
+        var icon=Read<NotifyIcon>("icon");
+        var timer=Read<Timer>("trayClick");
+        var mouse=new MouseEventArgs(MouseButtons.Left,1,0,0,0);
+        var click=typeof(NotifyIcon).GetMethod("OnMouseClick",Flags);
+        Require(icon.ContextMenuStrip==menu, "right click menu");
+        click.Invoke(icon,new object[]{new MouseEventArgs(MouseButtons.Right,1,0,0,0)});
+        Require(!timer.Enabled,"right click scheduled a second popup");
+        click.Invoke(icon,new object[]{mouse});
+        Require(timer.Enabled,"left click not scheduled");
+        // 模拟系统计时器到期，测试窗口不注册真实托盘图标。
+        App.GetField("trayAnchor",Flags).SetValue(this,new Point(-30000,-30000));
+        typeof(Timer).GetMethod("OnTick",Flags).Invoke(timer,new object[]{EventArgs.Empty});
+        Application.DoEvents();
+        Require(menu.Visible && !timer.Enabled,"left click menu");
+        Require(menu.Width>=menu.Items[0].Width && menu.Region!=null,"clipped tray text or missing corners");
+        var monitor=Read<ToolStripMenuItem>("trayPause");
+        var meter=Read<ToolStripMenuItem>("trayMeterPause");
+        Require(monitor.Checked && meter.Checked && Read<ToolStripMenuItem>("trayTop").Enabled,"active tray state");
+        menu.Items[0].Select();RenderShot(menu,"tray");
+        palette.Select();palette.ShowDropDown();RenderShot(palette.DropDown,"tray-colors");
+        var colors=palette.DropDownItems.OfType<ToolStripMenuItem>().Where(i=>i.Tag is IconPalette).ToArray();
+        Require(colors.Length==IconPalette.All.Length && colors.Single(i=>i.Checked).Tag==Read<IconPalette>("activePalette"),"tray palette");
+        palette.HideDropDown();
+        typeof(ContextMenuStrip).GetMethod("ProcessDialogKey",Flags).Invoke(menu,new object[]{Keys.Escape});
+        Application.DoEvents();
+        Require(!menu.Visible && !timer.Enabled,"tray did not dismiss");
+        click.Invoke(icon,new object[]{mouse});
+        typeof(NotifyIcon).GetMethod("OnMouseDoubleClick",Flags).Invoke(icon,new object[]{
+            new MouseEventArgs(MouseButtons.Left,2,0,0,0)});
+        Require(!timer.Enabled && !menu.Visible && Visible,"double click should only show panel");
+        Theme.SetDark(true);
+        menu.Show(new Point(-30000,-30000));palette.Select();RenderShot(menu,"tray-dark");
+        int width=menu.Width;
+        Data(12,false,true);
+        sample.paused=true;
+        sample.activeBudget.name="订阅名称很长的示例 · Long subscription";
+        Call("RefreshMeterStatus",sample);
+        RenderShot(menu,"tray-paused");
+        Require(!monitor.Checked && !meter.Checked && !Read<ToolStripMenuItem>("trayTop").Enabled,"paused tray state");
+        Require(menu.Width==width && Read<TrayMenu.InfoRow>("traySub").AccessibleName.Contains(487.0.ToString("0.0")+" GiB"),"long subscription");
+        menu.Close();Theme.SetDark(false);
+    }
+
     // 在独立目录切换全部配色，不启动监测进程，也不写用户的设置。
     static void CheckIcons() {
         var root = Path.Combine(output, "icon-test");
