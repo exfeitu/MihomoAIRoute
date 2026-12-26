@@ -51,7 +51,7 @@ function jobs(rows, state, task) {
   return null;
 }
 // 地区偏好只影响已有候选的顺序，不放宽 policy.js 和 probe.js 的准入条件。
-const geminiRegions = ["JP", "SG", "US", "KR", "CA", "AU", "NZ", "IN"];
+const { group, taskRegion: geminiRegions } = main({}, [], "catalog");
 function rankGemini(results, order) {
   if (
     !Array.isArray(order) ||
@@ -110,6 +110,23 @@ function merge(rows, state, job, updates, now = Date.now()) {
   const ai = ids(results.filter((x) => x.ai));
   const order = state.geminiRegions ?? [];
   const priority = rankGemini(results, order);
+  // 公共探针同时异常时，拒绝用一个不可信的批次清空已有候选。
+  // 只保护配置完全相同的已验证节点。明确的地区限制、验证码或节点变更不能借此放行。
+  const previous =
+    state.records.find((r) => eq(r.groups, state.groups))?.priority || [];
+  if (!priority.length && previous.length) {
+    const revisions = new Map(rows.map((r) => [r.id, r.revision]));
+    const byId = new Map(updates.map((r) => [r.id, r]));
+    const uncertain = previous.every((id) => {
+      const r = byId.get(id);
+      return (
+        r?.transient &&
+        revisions.has(id) &&
+        revisions.get(id) === state.revisions?.[id]
+      );
+    });
+    if (uncertain) throw Error("probeOutage");
+  }
   const record = {
     groups: state.groups,
     known: ids(results),
@@ -135,7 +152,7 @@ function merge(rows, state, job, updates, now = Date.now()) {
   };
 }
 // 每台机器的导入文件只管理当前绑定的订阅，不携带其他订阅的历史候选。
-const managed = ["AI Route·统一出口"];
+const managed = [group];
 const activeRecords = (state) =>
   state.records.filter((x) => eq(x.groups, state.groups));
 const scriptFor = (state) =>

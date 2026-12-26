@@ -16,6 +16,11 @@ partial class RouteTray : Form {
         bool first;
         using (var singleton = new Mutex(true, @"Local\MihomoAIRoute", out first)) {
             if (!first) { if (Array.IndexOf(args, "--tray") < 0) Sheet.Tell(null, "监测程序已在运行", "双击系统托盘中的 " + ProductInfo.DisplayName + " 图标即可打开面板。"); return; }
+            try { if (UpdateLauncher.RecoverIfInterrupted()) return; }
+            catch (Exception e) {
+                if (!args.Contains("--tray")) Sheet.Tell(null,"更新恢复未完成",e.Message);
+                return;
+            }
             Application.Run(new RouteTray(Array.IndexOf(args, "--tray") >= 0));
         }
     }
@@ -47,7 +52,7 @@ partial class RouteTray : Form {
     readonly ToolStripMenuItem trayScan, trayTop, trayPause, trayRestart;
     readonly ToolStripMenuItem trayMeterPause;
     readonly TrayMenu.InfoRow trayToday, traySpeed, traySub;
-    readonly string[] modes = { "全部节点", "Gemini 候选", "普通 AI 候选", "未入选" };
+    readonly string[] modes = { "全部节点", "统一出口候选", "仅基础通过", "其他节点" };
     NodeRow[] shown = new NodeRow[0];
     MonitorUpdate current = new MonitorUpdate();
     MeterStatus meterStatus = new MeterStatus();
@@ -467,7 +472,7 @@ partial class RouteTray : Form {
     }
 
     void ShowNode(NodeRow r) {
-        using (var dialog = Sheet.Details(r.name, r.loc, r.ai ? "入选" : "未入选", r.rank > 0 ? r.rank.ToString() : "未入选",
+        using (var dialog = Sheet.Details(r.name, r.loc, r.ai ? "通过" : "未通过", r.rank > 0 ? r.rank.ToString() : "未入选",
             Duration(r.ms), Duration(r.score), r.rounds == "—" ? "—" : r.rounds + " ms", r.result)) dialog.ShowDialog(this);
     }
 
@@ -527,7 +532,7 @@ partial class RouteTray : Form {
         string version = json.Serialize(rows);
         if (reset || version != lastRows) {
             lastRows = version;
-            shown = rows.Where(x => mode == 0 || mode == 1 && x.rank > 0 || mode == 2 && x.ai || mode == 3 && !x.ai).ToArray();
+            shown = rows.Where(x => mode == 0 || mode == 1 && x.rank > 0 || mode == 2 && x.ai && x.rank == 0 || mode == 3 && x.rank == 0 && !x.ai).ToArray();
             table.Replace(shown.Select(r => r.Values()).ToArray(), shown.Select(r => r.name).ToArray(), reset);
         }
         var log = current.history ?? new Record[0];
@@ -567,8 +572,8 @@ partial class RouteTray : Form {
         string message = u.message ?? "正在启动…";
         status.Text = message + (u.total > 0 ? "    " + u.done + " / " + u.total : "");
         status.ForeColor = StatusColor();
-        if (u.rows == null && !u.busy) status.Text = stopped ? "监测已停止" : (u.reason ?? message);
-        if (paused && !message.StartsWith("已暂停")) status.Text = "已暂停监测";
+        if (u.rows == null && !u.busy) status.Text = u.reason ?? message;
+        if (!stopped && paused && !message.StartsWith("已暂停")) status.Text = "已暂停监测";
         hint.SetToolTip(status, status.Text + "\r\n" + (u.nextStep ?? (u.bindingCode == "verified" ? "绑定已验证 · 点击修改监测计划" : "点击修改监测计划")));
         hint.SetToolTip(pause, (paused ? "继续" : "暂停") + "监测");
         hint.SetToolTip(gem, gem.Text); hint.SetToolTip(ai, ai.Text);

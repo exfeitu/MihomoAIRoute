@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -29,6 +29,20 @@ internal sealed partial class ReleaseUpdater {
         if (next.workerPid == 0 || next.version != version.ToString()) throw new IOException("后台未就绪。");
         if (previous.paused && !next.paused) Command("pause");
         if (previous.meter == "paused" && next.meter != "paused") Command("meter-pause");
+        // 升级前已经绑定且正常采集时，不能仅凭进程存在判定升级成功。
+        bool checkBinding = previous.bindingCode == "verified" && !previous.paused;
+        bool checkMeter = previous.meter == "running";
+        for (int i = 0; i < 20; i++) {
+            next = Command("status");
+            if (next.workerPid == 0 || next.version != version.ToString())
+                throw new IOException("后台在启动后退出。");
+            if ((!checkBinding || next.bindingCode == "verified") &&
+                (!checkMeter || next.meter == "running") &&
+                (!previous.paused || next.paused) &&
+                (previous.meter != "paused" || next.meter == "paused")) break;
+            if (i == 19) throw new IOException("升级前的监测或计量状态未恢复。");
+            Thread.Sleep(500);
+        }
         if (previous.visible) Command("show");
     }
 
@@ -44,32 +58,33 @@ internal sealed partial class ReleaseUpdater {
         cancel.ThrowIfCancellationRequested();
         var backup = Path.Combine(root, "updates", "backup-" + Current + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         Directory.CreateDirectory(backup);
-        // 每替换成功一个文件就压栈，失败时按相反顺序恢复。没有动过的文件不参与回滚。
-        var replaced = new Stack<string>();
+        bool started=false, resuming=false;
+        if(File.Exists(Marker(root))) throw new IOException("请先恢复上一次未完成的安装。");
         report("正在保存运行状态并安全退出…");
         if (old.pid != 0) Command("stop");
         try {
             if (File.Exists(Path.Combine(root, "data", "running.lock")))
                 throw new IOException("后台锁尚未释放。");
             report("正在安装 v" + version + "…");
-            foreach (var name in Files) {
+            var journal=BeginInstall(root,stage,backup);
+            started=true;
+            for (int i=0;i<Files.Length;i++) {
+                var name=Files[i];
                 string target = Path.Combine(root, name), file = Path.Combine(stage, name);
+                if (Digest(target)!=journal.before[i] || Digest(file)!=journal.after[i]) throw new IOException("安装文件已变化。");
                 if (File.Exists(target)) File.Replace(file, target, Path.Combine(backup, name));
                 else File.Move(file, target);
-                replaced.Push(name);
+
             }
             report("正在确认新版本状态…");
+            if(!Files.Select(name=>Digest(Path.Combine(root,name))).SequenceEqual(journal.after))throw new IOException("新版本校验失败。");
+            resuming=true;
             Resume(old, version);
+            File.Delete(Marker(root));
         } catch (Exception cause) {
             try {
-                if (replaced.Count == Files.Length && old.pid != 0) Command("stop");
-                while (replaced.Count > 0) {
-                    var name = replaced.Peek();
-                    string target = Path.Combine(root, name), before = Path.Combine(backup, name);
-                    if (File.Exists(before)) File.Copy(before, target, true);
-                    else File.Delete(target);
-                    replaced.Pop();
-                }
+                if (resuming && old.pid != 0) Command("stop");
+                if(started) RecoverInstall(root);
                 Resume(old, Current);
             } catch (Exception rollback) {
                 throw new IOException("自动恢复未完成，请检查备份 " + backup + "。 " + rollback.Message);

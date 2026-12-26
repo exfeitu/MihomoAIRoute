@@ -56,8 +56,8 @@ internal class Sheet : Form {
         var line=Theme.Label(form,name,Theme.Em,Theme.Ink);
         line.Place(26,59,428,52);line.TextAlign=ContentAlignment.TopLeft;
         form.Field("出口地区",region,116);
-        form.Field("普通 AI",ai,148);
-        form.Field("Gemini 顺位",rank,180);
+        form.Field("基础检测",ai,148);
+        form.Field("统一出口顺位",rank,180);
         form.Field("静态资源延迟",delay,212,true);
         form.Field("三轮耗时",rounds,244,true);
         form.Field("综合评分",score,276,true);

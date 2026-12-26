@@ -5,6 +5,7 @@ build/ui/
 build/flags/
 build/icons/
 build/assets.rsp
+build/regions.json
 build/tray.ico
 *.zip
 *.exe

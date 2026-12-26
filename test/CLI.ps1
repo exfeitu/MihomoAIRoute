@@ -10,7 +10,9 @@ Copy-Item -LiteralPath 'dist\MihomoAIRoute.exe','dist\airoute.exe','dist\node.ex
 const fs = require('fs');
 const lock = 'data/running.lock';
 fs.writeFileSync(lock, String(process.pid));
-let paused = false, meter = 'running', waiting = true;
+let paused = process.env.AIROUTE_RESTORE_PAUSE==='1', meter = process.env.AIROUTE_RESTORE_METER_PAUSE==='1'?'paused':'running', waiting = !paused;
+// Only the mock worker exits. Never send a signal to a live process.
+setInterval(()=>{if(fs.existsSync('crash.once')){fs.unlinkSync('crash.once');process.exit(24)}},100);
 function emit() {
   console.log(JSON.stringify(waiting ? {paused,busy:false,bindingCode:"script_mismatch",reason:"Mismatch",nextStep:"Review override"} :
     { paused, rows: [], busy: false, message: "ready", bindingCode:"verified" }));
@@ -56,11 +58,26 @@ try {
         } elseif ($state.paused -ne ($cmd -eq 'pause')) {throw "Wrong monitor state after $cmd"}
     }
     if ((Invoke-RouteCommand status).bindingCode -ne 'verified') {throw 'Verified status lost'}
+    $null = Invoke-RouteCommand pause
+    $null = Invoke-RouteCommand meter-pause
+    Start-Sleep -Milliseconds 350
+    $paused = Invoke-RouteCommand status
+    if (!$paused.paused -or $paused.meter -ne 'paused') {throw 'Test setup lost pause'}
+    [IO.File]::WriteAllText("$folder\crash.once",'test')
+    $deadline = [DateTime]::UtcNow.AddSeconds(18)
+    do {
+        Start-Sleep -Milliseconds 300
+        $healthy=Invoke-RouteCommand status
+        if ($healthy.pid -ne $first.pid) {throw 'Tray restarted unexpectedly'}
+    } until (($healthy.workerPid -and $healthy.workerPid -ne $first.workerPid -and $healthy.state -eq 'paused' -and $healthy.meter -eq 'paused') -or [DateTime]::UtcNow -gt $deadline)
+    if (!$healthy.workerPid -or $healthy.workerPid -eq $first.workerPid -or $healthy.state -ne 'paused' -or $healthy.meter -ne 'paused') {throw 'Worker recovery lost pause'}
+    if ([int](Get-Content "$folder\data\running.lock") -ne $healthy.workerPid) {throw 'Recovered worker lock mismatch'}
+    Write-Output 'Crash recovery passed: same tray PID, new worker PID, both pauses preserved'
     $next = Invoke-RouteCommand restart
     if (!$next.workerPid -or $next.pid -eq $first.pid -or $next.visible) {throw 'Restart failed'}
     if ((Invoke-RouteCommand stop).state -ne 'stopped' -or (Test-Path "$folder\data\running.lock")) {throw 'Incomplete shutdown'}
     $exits = @(Get-Content "$folder\clean-exits.txt")
-    if ($exits.Count -ne 2 -or $exits[0] -ne $first.workerPid -or $exits[1] -ne $next.workerPid) {throw 'Worker was not shut down gracefully'}
+    if ($exits.Count -ne 2 -or $exits[0] -ne $healthy.workerPid -or $exits[1] -ne $next.workerPid) {throw 'Worker was not shut down gracefully'}
     if ((Invoke-RouteCommand quit).state -ne 'stopped') {throw 'Repeated stop failed'}
     Write-Output 'CLI status, hidden start, pause/resume, restart and graceful shutdown passed'
 } finally {
@@ -68,7 +85,7 @@ try {
         $null = & $cli stop
     }
     if (!(Test-Path "$folder\data\running.lock")) {
-        foreach ($name in 'MihomoAIRoute.exe','airoute.exe','node.exe','engine.cjs','clean-exits.txt','data\state.json') {
+        foreach ($name in 'MihomoAIRoute.exe','airoute.exe','node.exe','engine.cjs','clean-exits.txt','crash.once','data\state.json') {
             Remove-Item -LiteralPath (Join-Path $folder $name) -ErrorAction SilentlyContinue
         }
         Remove-Item -LiteralPath "$folder\data" -ErrorAction SilentlyContinue

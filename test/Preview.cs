@@ -52,7 +52,7 @@ class Preview : RouteTray {
             name=i<names.Length?names[i]:"日本 · 东京高速测试线路，长名称自动省略和完整详情 "+i,
             rank=i<6?i+1:0,ai=i<10,loc=region[i%region.Length],ms=i<10?85+i*17:0,
             score=i<6?2080+i*311:0,rounds=i<6?(1860+i*333)+" / "+(1982+i*312)+" / "+(2150+i*373):"—",
-            result=i<6?"三轮通过":i<8?"应用页异常":i<10?"普通 AI 地区":i==10?"地区不符":"仅基础检查"
+            result=i<6?"三轮通过":i<8?"应用页异常":i<10?"仅基础通过":i==10?"地区不符":"仅基础检查"
         }).ToArray();
         if(swap)Array.Reverse(rows);
         var log=Enumerable.Range(0,count==0?0:5).Select(i=>new {
@@ -384,7 +384,7 @@ class Preview : RouteTray {
         Require(grid.FirstDisplayedScrollingRowIndex==27&&grid.CurrentRow.Index==22,"anchor lost after reorder");
         Data(42);
         Call("FilterBy",1);Require(grid.Rows.Count==6,"priority filter");
-        Call("FilterBy",2);Require(grid.Rows.Count==10,"AI filter");
+        Call("FilterBy",2);Require(grid.Rows.Count==4,"basic only must exclude the six ranked candidates");
         Call("FilterBy",3);Require(grid.Rows.Count==32,"excluded filter");
         Require(Read<OutletButton>("gem").Enabled && Read<OutletButton>("ai").Enabled,"hidden route details");
         Call("FilterBy",0);
@@ -397,7 +397,7 @@ class Preview : RouteTray {
         Call("SelectPage",true);RenderShot(this,"small-history");
         Call("SelectPage",false);Data(1);Call("FilterBy",3);RenderShot(this,"empty");
         Call("FilterBy",0);Data(0,false,false,true);RenderShot(this,"error");
-        Call("HandleEngineLine","{\"bindingCode\":\"script_mismatch\",\"reason\":\"覆写内容不匹配\",\"nextStep\":\"请先保留原覆写，确认后生成独立脚本。\"}");
+        App.GetMethod("HandleEngineLine",Flags).Invoke(this,new object[]{"{\"bindingCode\":\"script_mismatch\",\"reason\":\"覆写内容不匹配\",\"nextStep\":\"请先保留原覆写，确认后生成独立脚本。\"}",Read<Process>("child")});
         Application.DoEvents();
         var waiting=(RouteStatus)App.GetMethod("HandleCommand",Flags).Invoke(this,new object[]{RouteCommand.Status});
         Require(waiting.bindingCode=="script_mismatch" && waiting.error==null &&
@@ -852,7 +852,7 @@ class Preview : RouteTray {
                 Require(d.Controls.OfType<PaperButton>().Any(b=>b.Text=="完成"),"same version offered");
             }
             using(var d=Sheet.Note("导入全局覆写","在 Clash Party 中导入本地文件 MihomoAIRoute.js。\r\n启用全局覆写并重新应用配置，监测将自动开始。","打开目录",true)){Open(d);RenderShot(d,"note");}
-            using(var d=Sheet.Details("🇯🇵日本 · 东京 01","JP","入选","1","85 ms","2080 ms","1860 / 1982 / 2150 ms","三轮通过")){Open(d);RenderShot(d,"details");}
+            using(var d=Sheet.Details("🇯🇵日本 · 东京 01","JP","通过","1","85 ms","2080 ms","1860 / 1982 / 2150 ms","三轮通过")){Open(d);RenderShot(d,"details");}
             var settings=new MeterSettings();
             settings.subscriptions["主订阅 120G"]=new MeterSubSetting{billingMode="monthly"};
             settings.subscriptions["备用订阅"]=new MeterSubSetting{billingMode="usage"};

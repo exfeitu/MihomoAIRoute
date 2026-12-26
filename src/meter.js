@@ -45,7 +45,7 @@ class TrafficMeter {
     this.counter = new TrafficCounter();
     this.profile = new ProfileReader(this.party);
     this.alerts = new AlertEngine();
-    this.paused = false;
+    this.paused = process.env.AIROUTE_RESTORE_METER_PAUSE === "1";
     this.stopped = false;
     this.state = "waiting";
     this.pipe = null;

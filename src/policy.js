@@ -3,6 +3,9 @@
 function main(config, tested = [], inspect = false, scoped = true, local = []) {
   // 独立命名空间。遇到已有同名组时停止，不能根据名称推断脚本所有权。
   const group = "AI Route·统一出口";
+  const taskRegion = ["JP", "SG", "US", "KR", "CA", "AU", "NZ", "IN"];
+  // 该函数会原样输出到客户端，同时供构建脚本和后台读取同一份地区定义。
+  if (inspect === "catalog") return { group, taskRegion };
   const managed = [group];
   const groups = config["proxy-groups"] || [];
   if (!inspect && groups.some((g) => managed.includes(g.name))) return config;
@@ -102,7 +105,6 @@ function main(config, tested = [], inspect = false, scoped = true, local = []) {
   const priority = t ? t.priority : [],
     pageOK = t ? t.pageOK : [],
     noGemini = t ? t.noGemini : [];
-  const taskRegion = ["JP", "SG", "US", "KR", "CA", "AU", "NZ", "IN"];
   if (inspect)
     return all.map((p, i) => ({
       p,

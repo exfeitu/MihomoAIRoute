@@ -20,6 +20,9 @@ for (const file of fs.readdirSync(source).sort()) {
 
 const cat = fs.readFileSync("windows/tray.svg", "utf8");
 const colors = require("./icon-colors.json");
+const { taskRegion } = require("../src/policy")({}, [], "catalog");
+fs.writeFileSync("build/regions.json", JSON.stringify(taskRegion));
+resources.push("/resource:build/regions.json,regions.json");
 
 // 猫身和双轨共用毛色，两个分流圆点分别配色。
 function recolor(color) {

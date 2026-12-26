@@ -3,7 +3,7 @@ const fs = require("node:fs"),
   path = require("node:path");
 const readline = require("node:readline");
 const { isDeepStrictEqual: eq } = require("node:util");
-const { jobs, merge, reorderGemini, safeLabel } = require("./plan");
+const { managed, jobs, merge, reorderGemini, safeLabel } = require("./plan");
 const {
   atomic,
   paths,
@@ -74,6 +74,9 @@ const errors = {
   unbound: "请先导入并全局启用生成的覆写，或检查覆写是否已被修改",
   sync: "等待客户端加载绑定配置及规则模式",
   changed: "配置在检测期间发生变化，结果已丢弃",
+  localExit:
+    "无法确认当前 AI 策略组、实际链路和 TLS 连接，请检查绑定或稍后重试",
+  probeOutage: "检测端点异常 · 本批未更新，保留已验证配置，请稍后复测",
   offline: "探测全部失败，保留上次结果",
   group: "需要指定订阅中独有的业务组名",
   inventory: "缺少可识别的内联节点，或节点数超限",
@@ -133,7 +136,7 @@ function view(state, rows) {
 async function run(opts, command, send) {
   let busy = false,
     closing = false,
-    paused = false,
+    paused = command === "watch" && process.env.AIROUTE_RESTORE_PAUSE === "1",
     backoff = 0,
     display = {};
   let book,
@@ -189,8 +192,8 @@ async function run(opts, command, send) {
           : safeLabel(ps[name]?.now || "—");
       display = {
         ...view(state, snap.rows),
-        gemini: current("AI Route·统一出口"),
-        ai: state.gpt !== false ? current("AI Route·统一出口") : "GPT 未接管",
+        gemini: current(managed[0]),
+        ai: state.gpt !== false ? current(managed[0]) : "GPT 未接管",
       };
       // 兼容两种入口：命令行 check 只读状态，界面“检查订阅变化”传 delta，
       // 交给 jobs 时才叫 check。自动计划在绑定验证成功后才消费到期时间。
@@ -334,69 +337,16 @@ async function run(opts, command, send) {
       return send({ ...reply, error: "正在检测、暂停或恢复中，请稍后再试。" });
     busy = true;
     try {
-      const state = json(opts.db),
-        snap = snapshot(opts, state),
-        api = controller();
-      await verify(snap.runtime, api, state.localOwned);
-      const result = require("./local-preview").preview(
-        opts,
-        snap,
-        state,
-        (await api("/rules")).rules,
-        { ...msg, kernel: api.kernel },
-      );
+      const { localSettings } = require("./local-service");
+      const local = await localSettings(opts, msg, emit);
       if (msg.action === "save") {
-        if (result.reply.revision !== msg.revision) throw Error("changed");
-        emit("正在校验本地分流规则");
-        const local = require("./local-rules");
-        if (
-          !result.transition &&
-          eq(
-            local.active(state.localRules, state.id),
-            local.active(result.next.localRules, state.id),
-          )
-        ) {
-          result.guard();
-          atomic(
-            opts.db,
-            JSON.stringify({ ...state, localRules: result.next.localRules }),
-          );
-        } else {
-          await commit(
-            opts,
-            {
-              ...snap,
-              base: result.base,
-              transition: result.transition,
-              checkSources: result.checkSources,
-              guard: result.guard,
-            },
-            result.next,
-            api,
-            undefined,
-            require("./local-guard"),
-          );
-        }
         refresh = true;
         backoff = 0;
       }
-      send({ ...reply, local: result.reply });
+      send({ ...reply, local });
     } catch (e) {
       const key = e.bindingCode || e.message;
-      const reason = {
-        localRestored: "已恢复旧配置，但网络仍未通过校验，请检查代理连接。",
-        localHold: "不能证明全部订阅等价，保留旧来源。请关闭迁移选项后预览。",
-        localRecheck:
-          "请先在 Clash Party 重新应用并重启，再检查旧来源和新规则。",
-        localScope: "订阅无法区分或读取不完整，不能安全应用当前订阅专属规则。",
-        localGroup: "策略组不存在或不能跨订阅使用，请改选当前订阅。",
-        localGeo: "缺少 geosite.dat，请关闭国内游戏分类或先在客户端更新数据。",
-        localFormat: "规则格式、ID 或配置版本无效。",
-        localConflict: "相同条件有不同目标或参数，请逐条关闭冲突项。",
-        localExit: "无法验证合格的 AI 出口与 TLS 连接，已取消应用。",
-        localWatch: "看护进程未就绪。",
-        sync: "配置与当前订阅不同步，请先在 Clash Party 重新应用。",
-      };
+      const { reason } = require("./local-service");
       const index = /^localInvalid:(\d+)$/.exec(key);
       send({
         ...reply,
@@ -534,9 +484,13 @@ async function run(opts, command, send) {
     if (!paused && ["top", "full"].includes(cmd)) tick(cmd);
   });
   input.on("close", shutdown);
+  if (paused) {
+    await tick("check");
+    return;
+  }
   await tick(book ? "" : "check");
 }
-// 进程入口：detect 仅读取环境，其余命令先占用数据目录中的 running.lock。
+// 进程入口：detect 与 verify-exit 只读，不和常驻后台争用运行锁。
 async function cli() {
   const [command, core, group] = process.argv.slice(2);
   if (
@@ -549,6 +503,7 @@ async function cli() {
       "reinit",
       "check",
       "detect",
+      "verify-exit",
       "local-guard",
     ].includes(command)
   )
@@ -581,6 +536,24 @@ async function cli() {
     } finally {
       if (process.connected) process.disconnect();
     }
+    return;
+  }
+  if (command === "verify-exit") {
+    if (fs.existsSync(opts.pending)) throw Error("changed");
+    const state = json(opts.db),
+      snap = snapshot(opts, state),
+      api = controller();
+    await verify(snap.runtime, api, state.localOwned);
+    await require("./local-guard").checkExit(api, state);
+    snap.guard();
+    if (fs.existsSync(opts.pending)) throw Error("changed");
+    console.log(
+      JSON.stringify({
+        tls: true,
+        shared: true,
+        services: state.gpt === false ? 2 : 3,
+      }),
+    );
     return;
   }
   if (command === "detect") {

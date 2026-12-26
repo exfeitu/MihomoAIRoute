@@ -7,8 +7,16 @@ using System.Windows.Forms;
 
 // 列表只保存地区代码。国旗和中文名称用于显示，不依赖机场的节点命名。
 internal sealed class GeminiSheet : Sheet {
-    static readonly string[] Codes = { "JP", "SG", "US", "KR", "CA", "AU", "NZ", "IN" };
-    static readonly string[] Names = { "日本", "新加坡", "美国", "韩国", "加拿大", "澳大利亚", "新西兰", "印度" };
+    static readonly string[] Codes = ReadCodes();
+    static string[] ReadCodes() {
+        using(var stream=typeof(GeminiSheet).Assembly.GetManifestResourceStream("regions.json"))
+        using(var reader=new System.IO.StreamReader(stream))
+            return new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<string[]>(reader.ReadToEnd());
+    }
+    static readonly Dictionary<string,string> RegionNames = new Dictionary<string,string> {
+        {"JP","日本"},{"SG","新加坡"},{"US","美国"},{"KR","韩国"},
+        {"CA","加拿大"},{"AU","澳大利亚"},{"NZ","新西兰"},{"IN","印度"}
+    };
     readonly List<string> order;
     readonly Label message;
     readonly PaperButton reset;
@@ -52,7 +60,7 @@ internal sealed class GeminiSheet : Sheet {
     }
 
     void AddRow(int i, Dictionary<string, int> counts) {
-        string code = Codes[i], name = Names[i];
+        string code = Codes[i], name = RegionNames[code];
         string flag = String.Concat(code.Select(c => Char.ConvertFromUtf32(0x1F1E6 + c - 'A')));
         int count;
         counts.TryGetValue(code, out count);

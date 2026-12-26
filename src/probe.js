@@ -249,13 +249,22 @@ async function measure(r, request) {
     ai: false,
     reason: "基础未通过",
   };
-  const get = (k) => request(r, k);
-  for (let round = 0; round < 3; round++) {
-    let geo = await get("geo");
-    if (!geo.ok) {
+  // 网络抖动、上游 5xx 或页面格式变化可以再确认一次。验证码和地区限制直接判定。
+  const get = async (k) => {
+    const transient = (response) =>
+      !response.ok &&
+      !response.doubt &&
+      !["流量验证", "地区限制", "跳转异常"].includes(response.reason);
+    let response = await request(r, k);
+    if (transient(response)) {
       await sleep(400);
-      geo = await get("geo");
+      response = await request(r, k);
     }
+    if (transient(response)) record.transient = k;
+    return response;
+  };
+  for (let round = 0; round < 3; round++) {
+    const geo = await get("geo");
     if (!geo.ok) {
       record.reason = "基础未通过";
       return record;
@@ -275,7 +284,7 @@ async function measure(r, request) {
       record.ai = true;
       record.latency = ping.ms;
       if (!r.task) {
-        record.reason = "普通 AI 地区";
+        record.reason = "仅基础通过";
         return record;
       }
     }

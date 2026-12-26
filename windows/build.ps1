@@ -10,8 +10,9 @@ if ($LASTEXITCODE) {throw 'Bundle failed'}
 Copy-Item -LiteralPath $node -Destination "$dist\node.exe"
 Copy-Item -LiteralPath .\node_modules\yaml\LICENSE -Destination "$dist\yaml-LICENSE.txt"
 Copy-Item -LiteralPath .\LICENSE -Destination "$dist\LICENSE.txt"
-[IO.File]::AppendAllText("$dist\LICENSE.txt", "`r`n`r`nflag-icons`r`n" + (Get-Content -Raw -LiteralPath .\node_modules\flag-icons\LICENSE))
-[IO.File]::AppendAllText("$dist\LICENSE.txt", "`r`n`r`ncroner`r`n" + (Get-Content -Raw -LiteralPath .\node_modules\croner\LICENSE))
+[IO.File]::AppendAllText("$dist\LICENSE.txt", "`r`n`r`nflag-icons`r`n" + [IO.File]::ReadAllText((Resolve-Path 'node_modules/flag-icons/LICENSE')))
+[IO.File]::AppendAllText("$dist\LICENSE.txt", "`r`n`r`ncroner`r`n" + [IO.File]::ReadAllText((Resolve-Path 'node_modules/croner/LICENSE')))
+[IO.File]::AppendAllText("$dist\LICENSE.txt", [Environment]::NewLine + [Environment]::NewLine + [IO.File]::ReadAllText((Resolve-Path 'THIRD_PARTY_NOTICES.md')))
 if (Test-Path README.md) {Copy-Item -LiteralPath README.md -Destination $dist}
 $license = Join-Path (Split-Path $node -Parent) LICENSE
 if (Test-Path -LiteralPath $license) {
@@ -37,11 +38,11 @@ $metadata = Join-Path $dist 'Version.cs'
 [assembly: System.Reflection.AssemblyInformationalVersion("$appVersion")]
 "@ | Set-Content -LiteralPath $metadata -Encoding UTF8
 try {
-    & $compiler /nologo /target:winexe /platform:x64 /win32manifest:windows\app.manifest /codepage:65001 /optimize+ /nowarn:0649 /win32icon:build\tray.ico '@build/icons/icons.rsp' /define:UPDATER /out:dist\MihomoUpdate.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll,System.IO.Compression.dll .\windows\IconPalette.cs .\windows\Theme.cs .\windows\Ui.cs .\windows\FlagIcon.cs .\windows\ProductInfo.cs .\windows\ControlPipe.cs .\windows\update\*.cs $metadata
+    & $compiler /nologo /target:winexe /platform:x64 /win32manifest:windows\app.manifest /codepage:65001 /optimize+ /nowarn:0649 /resource:LICENSE,LICENSE.txt /win32icon:build\tray.ico '@build/icons/icons.rsp' /define:UPDATER /out:dist\MihomoUpdate.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll,System.IO.Compression.dll .\windows\IconPalette.cs .\windows\Theme.cs .\windows\Ui.cs .\windows\FlagIcon.cs .\windows\ProductInfo.cs .\windows\ControlPipe.cs .\windows\update\*.cs $metadata
     if ($LASTEXITCODE) {throw 'Updater compilation failed'}
-    & $compiler /nologo /target:exe /platform:x64 /codepage:65001 /optimize+ /nowarn:0649 /out:dist\airoute.exe /reference:System.Web.Extensions.dll .\windows\ProductInfo.cs .\windows\ControlPipe.cs .\windows\cli\Airoute.cs $metadata
+    & $compiler /nologo /target:exe /platform:x64 /codepage:65001 /optimize+ /nowarn:0649 /resource:LICENSE,LICENSE.txt /out:dist\airoute.exe /reference:System.Web.Extensions.dll .\windows\ProductInfo.cs .\windows\ControlPipe.cs .\windows\cli\Airoute.cs $metadata
     if ($LASTEXITCODE) {throw 'CLI compilation failed'}
-    & $compiler /nologo '@build/assets.rsp' /resource:dist\MihomoUpdate.exe,MihomoUpdate.exe /target:winexe /platform:x64 /win32manifest:windows\app.manifest /codepage:65001 /optimize+ /nowarn:0649 /win32icon:build\tray.ico /out:dist\MihomoAIRoute.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll .\windows\*.cs $metadata
+    & $compiler /nologo '@build/assets.rsp' /resource:dist\MihomoUpdate.exe,MihomoUpdate.exe /target:winexe /platform:x64 /win32manifest:windows\app.manifest /codepage:65001 /optimize+ /nowarn:0649 /resource:LICENSE,LICENSE.txt /win32icon:build\tray.ico /out:dist\MihomoAIRoute.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll .\windows\*.cs $metadata
 } finally {
     Remove-Item -LiteralPath $metadata
 }

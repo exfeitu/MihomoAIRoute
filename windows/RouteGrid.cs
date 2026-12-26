@@ -34,16 +34,16 @@ internal sealed class RouteGrid : PaperGrid {
         };
         if(history){
             Add("完成时间",true,false);Add("检测方式",false,false);Add("检测节点",true,true);
-            Add("普通 AI 候选",true,true);Add("Gemini 候选",true,true);
+            Add("基础通过",true,true);Add("统一候选",true,true);
         }else{
             Add("顺位",true,true);Add("节点",false,false);Add("地区",true,true);
-            Add("普通 AI",false,true);Add("延迟 ms",true,true);Add("评分 ms",true,true);
+            Add("基础检测",false,true);Add("延迟 ms",true,true);Add("评分 ms",true,true);
             Add("三轮耗时 ms",true,true);Add("检测结果",false,false);Add("详情",false,true);
             foreach(int i in new[]{4,5}){
                 Columns[i].DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleRight;
                 Columns[i].HeaderCell.Style.Alignment=DataGridViewContentAlignment.MiddleRight;
             }
-            Columns[0].ToolTipText="Gemini 备用顺序。未入选的线路不显示顺位。";
+            Columns[0].ToolTipText="统一出口备用顺序。未入选的线路不显示顺位。";
             Columns[4].ToolTipText="静态资源响应时间，单位为毫秒。";
             Columns[5].ToolTipText="三轮平均值与最大值的均值，越低越优先。";
             Columns[6].ToolTipText="每轮为应用页、登录入口和静态资源耗时之和。";
@@ -93,7 +93,7 @@ internal sealed class RouteGrid : PaperGrid {
             new[]{width<650?44:54,0,width>=720?58:-1,width<650?60:76,width<650?72:84,width>=620?84:-1,
                 width>=925?Math.Min(248,width/5):-1,width<650?94:124,width<650?42:54};
         if(history&&width<730){
-            string[] titles={"完成时间","方式","节点","普通 AI","Gemini"};
+            string[] titles={"完成时间","方式","节点","基础检测","统一候选"};
             for(int i=0;i<5;i++)Columns[i].HeaderText=titles[i];
         }else if(history){
             foreach(DataGridViewColumn col in Columns)col.HeaderText=col.Name;
@@ -125,7 +125,7 @@ internal sealed class RouteGrid : PaperGrid {
         string value=Convert.ToString(e.Value);
         if(value=="—")style.ForeColor=Theme.Quiet;
         else if(e.ColumnIndex==0)style.ForeColor=Theme.Quiet;
-        else if(e.ColumnIndex==3&&value=="入选")style.ForeColor=Theme.Green;
+        else if(e.ColumnIndex==3&&value=="通过")style.ForeColor=Theme.Green;
         else if(e.ColumnIndex==7){
             if(value=="三轮通过")style.ForeColor=Theme.Green;
             else if(IsFailure(value))style.ForeColor=Theme.Red;

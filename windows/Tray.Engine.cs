@@ -16,7 +16,7 @@ partial class RouteTray {
         public int rank, ms, score;
         public bool ai;
         public string[] Values() {
-            return new[] { Number(rank), name, loc, ai ? "入选" : "—", Number(ms), Number(score), rounds, result, "查看详情" };
+            return new[] { Number(rank), name, loc, ai ? "通过" : "—", Number(ms), Number(score), rounds, result, "查看详情" };
         }
     }
     class Record {
@@ -98,50 +98,19 @@ partial class RouteTray {
         } catch { return false; }
     }
 
-    void StartEngine() {
-        try {
-            Directory.CreateDirectory(Home);
-            bool first = !File.Exists(Path.Combine(Home, "state.json"));
-            bool generated = first && TryAutoBind();
-            child = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
-            child.OutputDataReceived += (s, e) => {
-                if (e.Data == null || IsDisposed) return;
-                HandleEngineLine(e.Data);
-            };
-            child.Exited += (s, e) => {
-                if (!IsDisposed) BeginInvoke((Action)(() => {
-                    if (exitRequested) Close(); else Stopped("后台已停止，请从托盘退出后重启。");
-                }));
-            };
-            child.Start(); child.BeginOutputReadLine();
-            // Request initial meter settings
-            var getSettings = new Dictionary<string, object>();
-            getSettings["cmd"] = "meter_settings_get";
-            getSettings["reqId"] = nextReqId++;
-            SendJson(getSettings);
-            if (first && !silentStart) {
-                if (generated) ImportGuide();
-                else Rebind();
-            }
-        } catch {
-            child = null;
-            Stopped("启动失败，请检查程序目录中的 node.exe 和 engine.cjs。");
-        }
-    }
-
     // 回调运行在读取子进程输出的线程上。窗口和控件只能通过 BeginInvoke 回到 UI 线程更新。
     // 有 type 的消息按用途分发，普通监测状态没有 type，最后按 MonitorUpdate 读取。
-    void HandleEngineLine(string line) {
+    void HandleEngineLine(string line, Process sender) {
         try {
             if (line.IndexOf("\"type\":\"local_rules\"", StringComparison.Ordinal) >= 0 ||
                 line.IndexOf("\"type\":\"schedule\"", StringComparison.Ordinal) >= 0 ||
                 line.IndexOf("\"type\":\"gemini_regions\"", StringComparison.Ordinal) >= 0 ||
                 line.IndexOf("\"type\":\"route_bind\"", StringComparison.Ordinal) >= 0) {
                 var reply = json.Deserialize<SettingsReply>(line);
-                BeginInvoke((Action)(() => {
+                OnWorkerMessage(sender, () => {
                     TaskCompletionSource<SettingsReply> pending;
                     if (settingsRequests.TryGetValue(reply.reqId, out pending)) pending.TrySetResult(reply);
-                }));
+                });
                 return;
             }
             if (line.IndexOf("\"type\":\"resolve_ports\"", StringComparison.Ordinal) >= 0) {
@@ -152,7 +121,7 @@ partial class RouteTray {
                             var resolved = ProcessLookup.Resolve(req.tcp, req.udp);
                             resolved["cmd"] = "ports_resolved";
                             resolved["reqId"] = req.reqId;
-                            SendJson(resolved);
+                            if (child == sender) SendJson(resolved);
                         } catch { }
                     });
                 }
@@ -160,43 +129,43 @@ partial class RouteTray {
             }
             if (line.IndexOf("\"type\":\"meter_status\"", StringComparison.Ordinal) >= 0) {
                 var ms = json.Deserialize<MeterStatus>(line);
-                if (ms != null) BeginInvoke((Action)(() => RefreshMeterStatus(ms)));
+                if (ms != null) OnWorkerMessage(sender, () => RefreshMeterStatus(ms));
                 return;
             }
             if (line.IndexOf("\"type\":\"meter_report\"", StringComparison.Ordinal) >= 0) {
                 var env = json.Deserialize<MeterReportEnvelope>(line);
-                if (env != null && env.data != null) BeginInvoke((Action)(() => {
+                if (env != null && env.data != null) OnWorkerMessage(sender, () => {
                     // 用户连续切换时间范围时，旧报表不能覆盖刚选的新范围。
                     if (env.reqId == latestMeterQuery) trafficPanel.ApplyReport(env.data);
-                }));
+                });
                 return;
             }
             if (line.IndexOf("\"type\":\"meter_settings\"", StringComparison.Ordinal) >= 0) {
                 var env = json.Deserialize<MeterSettingsEnvelope>(line);
                 if (env != null && env.settings != null) {
-                    BeginInvoke((Action)(() => {
+                    OnWorkerMessage(sender, () => {
                         meterSettings = env.settings;
                         trafficPanel.SetAutoRefresh(meterSettings.autoRefresh);
                         if (meterSettings.darkMode != Theme.Dark) {
                             Theme.SetDark(meterSettings.darkMode);
                             ApplyTheme();
                         }
-                    }));
+                    });
                 }
                 return;
             }
             if (line.IndexOf("\"type\":\"meter_csv\"", StringComparison.Ordinal) >= 0) {
                 var env = json.Deserialize<MeterCsvEnvelope>(line);
                 if (env != null) {
-                    BeginInvoke((Action)(() => {
+                    OnWorkerMessage(sender, () => {
                         if (env.ok) Sheet.Tell(this, "导出成功", "已导出代理流量明细至：\r\n" + env.path);
                         else Sheet.Tell(this, "导出失败", "无法写入 CSV 文件：" + (env.error ?? "未知错误"));
-                    }));
+                    });
                 }
                 return;
             }
             var data = json.Deserialize<MonitorUpdate>(line);
-            if (data != null) BeginInvoke((Action)(() => RefreshStatus(data)));
+            if (data != null) OnWorkerMessage(sender, () => RefreshStatus(data));
         } catch (ArgumentException) { } catch (InvalidOperationException) { }
     }
 
@@ -252,7 +221,7 @@ partial class RouteTray {
 
     void Stopped(string reason) {
         stopped = true;
-        RefreshStatus(new MonitorUpdate { message = reason });
+        RefreshStatus(new MonitorUpdate { message = reason, paused=paused });
         icon.Text = Text + " · 已停止";
     }
 

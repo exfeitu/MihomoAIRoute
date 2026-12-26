@@ -48,6 +48,15 @@ internal static class UpdaterTest {
         try {
             string home = Path.GetFullPath(args[0]);
             string dist = Path.GetFullPath("dist");
+            string license = File.ReadAllText(Path.Combine(dist, "LICENSE.txt"));
+            foreach (string name in new[]{"LICENSE","node_modules/croner/LICENSE","node_modules/flag-icons/LICENSE","THIRD_PARTY_NOTICES.md"})
+                Require(license.Contains(File.ReadAllText(name)), "Missing license " + name);
+            Require(File.ReadAllText(Path.Combine(dist,"yaml-LICENSE.txt")) == File.ReadAllText("node_modules/yaml/LICENSE"), "yaml license mismatch");
+            Require(File.ReadAllText(Path.Combine(dist,"node-LICENSE.txt")).Contains("Node.js"), "Missing Node license");
+            foreach (string exe in new[]{"MihomoAIRoute.exe","airoute.exe","MihomoUpdate.exe"})
+                using (var reader = new StreamReader(Assembly.Load(File.ReadAllBytes(Path.Combine(dist,exe))).GetManifestResourceStream("LICENSE.txt")))
+                    Require(reader.ReadToEnd() == File.ReadAllText("LICENSE"), "Embedded license mismatch " + exe);
+            Console.WriteLine("Distribution licenses verified");
             var version = Version.Parse(System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(dist,"airoute.exe")).ProductVersion);
             var source = Assembly.GetExecutingAssembly().Location;
             var data = Directory.CreateDirectory(Path.Combine(home, "data")).FullName;
@@ -77,8 +86,25 @@ internal static class UpdaterTest {
             catch (OperationCanceledException) { cancelled = true; }
             Require(cancelled && !Directory.Exists(Path.Combine(home,"updates")) &&
                 new ReleaseUpdater(home,Console.WriteLine).Current == old.Current, "cancelled before stop");
+            // 留下只替换了主程序的跨进程现场。遇到用户编辑必须先报冲突，不能覆盖。
+            string saved=Directory.CreateDirectory(Path.Combine(home,"updates","backup-0.0.0-20260101-010101-001")).FullName;
+            ReleaseUpdater.BeginInstall(home,stage,saved);
+            string tray=Path.Combine(home,"MihomoAIRoute.exe");
+            File.Copy(tray,Path.Combine(saved,"MihomoAIRoute.exe"));
+            File.Copy(Path.Combine(stage,"MihomoAIRoute.exe"),tray,true);
+            string manual=Path.Combine(home,"LICENSE.txt");
+            File.WriteAllText(manual,"manual edit");
+            bool conflict=false;
+            try { ReleaseUpdater.RecoverInstall(home); } catch(IOException){conflict=true;}
+            Require(conflict && File.ReadAllText(manual)=="manual edit" &&
+                File.ReadAllBytes(tray).SequenceEqual(File.ReadAllBytes(Path.Combine(stage,"MihomoAIRoute.exe"))),"external edit overwritten");
+            File.Copy(source,manual,true);
+            ReleaseUpdater.RecoverInstall(home);
+            ReleaseUpdater.RecoverInstall(home);
+            Require(!File.Exists(ReleaseUpdater.Marker(home)) && new ReleaseUpdater(home,Console.WriteLine).Current==old.Current,
+                "interrupted installation recovery");
             bool failed = false;
-            using (File.Open(Path.Combine(home, "engine.cjs"),FileMode.Open,FileAccess.Read,FileShare.None)) {
+            using (File.Open(Path.Combine(home, "engine.cjs"),FileMode.Open,FileAccess.Read,FileShare.Read)) {
                 try { old.Apply(stage, version); } catch (IOException) { failed = true; }
             }
             Require(failed && new ReleaseUpdater(home,Console.WriteLine).Current == old.Current, "rollback failed");

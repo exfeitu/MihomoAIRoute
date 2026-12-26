@@ -142,6 +142,14 @@ internal sealed class UpdateWindow : Form {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        if (args.Length == 1 && args[0] == "--license") {
+            using(var stream=typeof(ReleaseUpdater).Assembly.GetManifestResourceStream("LICENSE.txt"))
+            using(var reader=new StreamReader(stream)) {
+                Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)) {AutoFlush=true});
+                Console.WriteLine(reader.ReadToEnd());
+            }
+            return 0;
+        }
         var here = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
         bool embedded = args.Contains("--embedded");
         if (embedded && (here.Parent == null || here.Parent.Name != "updates" || here.Parent.Parent == null)) return 2;
@@ -150,6 +158,26 @@ internal sealed class UpdateWindow : Form {
         bool first;
         using (var guard = new Mutex(true, ProductInfo.UpdateMutex, out first)) {
             if (!first) return 1;
+            bool recover=args.Contains("--recover");
+            if (recover || (args.Length==0 && File.Exists(ReleaseUpdater.Marker(folder)))) {
+                try {
+                    // 托盘启动时发现未完成安装，会在释放单实例锁前启动本工具。
+                    using(var gate=new Mutex(false,@"Local\MihomoAIRoute")) {
+                        try { if(!gate.WaitOne(10000))throw new IOException("请退出主程序后再恢复。"); }
+                        catch(AbandonedMutexException) {}
+                        try { ReleaseUpdater.RecoverInstall(folder); }
+                        finally { gate.ReleaseMutex(); }
+                    }
+                    if(recover){
+                        if(embedded) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                            Path.Combine(folder,"MihomoAIRoute.exe"),"--tray"){WorkingDirectory=folder,UseShellExecute=false});
+                        return 0;
+                    }
+                } catch(Exception e) {
+                    if(!recover) MessageBox.Show(Describe(e),ProductInfo.DisplayName);
+                    return 1;
+                }
+            }
             if (!silent) {
                 Theme.SetDark(args.Contains("--dark"));
                 using (var window = new UpdateWindow(folder)) {
