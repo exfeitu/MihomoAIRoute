@@ -21,29 +21,24 @@ for (const file of fs.readdirSync(source).sort()) {
 const cat = fs.readFileSync("windows/tray.svg", "utf8");
 const colors = require("./icon-colors.json");
 
-// 原稿中的五个颜色分别对应毛色、虎斑、描边和两个分流圆点。只替换色值，所有尺寸共用同一套轮廓。
+// 猫身和双轨共用毛色，两个分流圆点分别配色。
 function recolor(color) {
-  const slots = ["fur", "stripe", "ink", "left", "right"];
+  const slots = ["fur", "ink", "upper", "lower"];
   const palette = new Map(
     slots.map((key) => ["#" + colors[0][key], "#" + color[key]]),
   );
   return cat.replace(/#[0-9a-f]{6}/gi, (value) => palette.get(value) || value);
 }
 
-// 虎斑金在小尺寸下加粗轮廓，同时扩大画布，给耳朵和分流圆点留出边距。
+// 双轨猫的小尺寸稿加粗轨道和轮廓，放大眼睛与分流圆点。
 function traySvg(cat, size) {
   if (size > 32) return cat;
-  const stroke = size <= 20 ? 24 : size <= 26 ? 19 : 16;
-  const small = cat
-    .replace('stroke-width="14"', `stroke-width="${stroke}"`)
-    .replace('viewBox="566 24 424 424"', 'viewBox="557 15 442 442"');
-  if (size > 20) return small;
-
-  // 16 和 20 像素只保留两条宽背纹，避免尾巴上的细纹与描边混在一起。
-  return small.replace(
-    /(<path id="stripes"[^>]* d=")[^"]+/,
-    "$1M637 248Q643 302 715 329Q686 270 689 221ZM709 224Q719 281 781 302Q756 248 767 212Z",
-  );
+  return cat
+    .replace('stroke-width="15"', 'stroke-width="17"')
+    .replace('stroke-width="6.5"', 'stroke-width="8"')
+    .replaceAll('stroke-width="4.4"', 'stroke-width="5.5"')
+    .replaceAll('r="3.65"', 'r="4.85"')
+    .replaceAll('r="8.4"', 'r="9.5"');
 }
 
 const sizes = [16, 20, 24, 26, 28, 32, 39, 40, 48, 52, 64, 78, 96, 128, 256];

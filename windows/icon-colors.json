@@ -1,10 +1,10 @@
 [
-  { "id": "gold", "label": "虎斑金", "fur": "FFBD32", "stripe": "C95813", "ink": "392239", "left": "FF624C", "right": "62EBE1" },
-  { "id": "cream", "label": "奶油白", "fur": "FFF5DA", "stripe": "DCAB72", "ink": "34263C", "left": "FF693B", "right": "60E0BD" },
-  { "id": "clay", "label": "陶土橙", "fur": "F37A48", "stripe": "A43721", "ink": "422025", "left": "FFDE72", "right": "57E4D0" },
-  { "id": "rose", "label": "樱花粉", "fur": "FFB4CE", "stripe": "CE507C", "ink": "431E39", "left": "FF8749", "right": "8BEBD9" },
-  { "id": "mint", "label": "薄荷绿", "fur": "67E4C2", "stripe": "078C80", "ink": "112D39", "left": "FF7856", "right": "FFD057" },
-  { "id": "sky", "label": "晴空蓝", "fur": "85CFFF", "stripe": "3174CC", "ink": "192748", "left": "FF765B", "right": "FFE083" },
-  { "id": "lilac", "label": "丁香紫", "fur": "C2ACFF", "stripe": "7952C1", "ink": "311E46", "left": "FF766A", "right": "53E3D4" },
-  { "id": "night", "label": "夜幕黑", "fur": "28283C", "stripe": "737698", "ink": "FFF5E5", "left": "EB4D1B", "right": "218397" }
+  { "id": "gold", "label": "虎斑金", "fur": "FFBD32", "ink": "322338", "upper": "FF654D", "lower": "51E1D8" },
+  { "id": "cream", "label": "奶油白", "fur": "FFF5DA", "ink": "34263C", "upper": "FF693B", "lower": "60E0BD" },
+  { "id": "clay", "label": "陶土橙", "fur": "F37A48", "ink": "422025", "upper": "FFDE72", "lower": "57E4D0" },
+  { "id": "rose", "label": "樱花粉", "fur": "FFB4CE", "ink": "431E39", "upper": "FF8749", "lower": "8BEBD9" },
+  { "id": "mint", "label": "薄荷绿", "fur": "67E4C2", "ink": "112D39", "upper": "FF7856", "lower": "FFD057" },
+  { "id": "sky", "label": "晴空蓝", "fur": "85CFFF", "ink": "192748", "upper": "FF765B", "lower": "FFE083" },
+  { "id": "lilac", "label": "丁香紫", "fur": "C2ACFF", "ink": "311E46", "upper": "FF766A", "lower": "53E3D4" },
+  { "id": "night", "label": "夜幕黑", "fur": "28283C", "ink": "FFF5E5", "upper": "EB4D1B", "lower": "218397" }
 ]
