@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" stroke-linecap="round" stroke-linejoin="round">
-  <path fill="none" stroke="#322338" stroke-width="15" d="M38 80H45Q62 80 62 63V28Q62 12 78 12H83M62 64Q62 45 78 45H83"/>
-  <path fill="none" stroke="#FFBD32" stroke-width="6.5" d="M38 80H45Q62 80 62 63V28Q62 12 78 12H83M62 64Q62 45 78 45H83"/>
-  <path fill="#FFBD32" stroke="#322338" stroke-width="4.4" d="M5 67L5 29Q5 25 9 28L21 37H30L43 28Q47 25 47 29V88H26Q5 88 5 67Z"/>
-  <circle cx="17" cy="53" r="3.65" fill="#322338" stroke="none" stroke-width="0"/>
-  <circle cx="34" cy="53" r="3.65" fill="#322338" stroke="none" stroke-width="0"/>
-  <circle cx="83" cy="12" r="8.4" fill="#FF654D" stroke="#322338" stroke-width="4.4"/>
-  <circle cx="83" cy="45" r="8.4" fill="#51E1D8" stroke="#322338" stroke-width="4.4"/>
+  <path fill="none" stroke="#322338" stroke-width="15" d="M43 81H50Q69 81 69 65V28Q69 13 83 13M69 64Q69 44 83 44"/>
+  <path fill="none" stroke="#FFBD32" stroke-width="6.5" d="M43 81H50Q69 81 69 65V28Q69 13 83 13M69 64Q69 44 83 44"/>
+  <path fill="#FFBD32" stroke="#322338" stroke-width="4.4" d="M6 67L6 16.5Q6 11.5 11 15L25.5 26H35.5L51 15Q56 11.5 56 16.5V90.25H30.5Q6 90.25 6 67Z"/>
+  <circle cx="20.5" cy="47.5" r="3.65" fill="#322338" stroke="none" stroke-width="0"/>
+  <circle cx="41.5" cy="47.5" r="3.65" fill="#322338" stroke="none" stroke-width="0"/>
+  <circle cx="83" cy="13" r="8.4" fill="#FF654D" stroke="#322338" stroke-width="4.4"/>
+  <circle cx="83" cy="44" r="8.4" fill="#51E1D8" stroke="#322338" stroke-width="4.4"/>
 </svg>
