@@ -94,7 +94,23 @@ test(
         rounds: [1, 1, 1],
       })),
     );
+    base["proxy-groups"].push({
+      name: "Local",
+      type: "select",
+      proxies: ["JP-2"],
+    });
+    const local = require("../src/local-rules");
+    state.localRules = local.defaults();
+    state.localRules.enabled = state.localRules.groups.custom = true;
+    state.localRules.rows = [
+      "DOMAIN-SUFFIX,steamserver.net,Local",
+      "DOMAIN-SUFFIX,cm.steampowered.com,Local",
+      "IP-CIDR,192.0.2.0/24,Local,no-resolve",
+      "DOMAIN-KEYWORD,chatgpt,Local",
+      "PROCESS-NAME,UnusedExample.exe,Local",
+    ].map((line) => ({ ...local.parse(line, "test", "*"), enabled: true }));
     const cfg = proposed(base, state);
+    const owned = require("../src/plan").addedRules(cfg, base);
     // 用本次测试进程代替 Antigravity 访问一个共享接口。其他主机保留原进程条件。
     const shared = "daily-cloudcode-pa.googleapis.com";
     cfg.rules = cfg.rules.map((line) =>
@@ -162,9 +178,19 @@ test(
       assert.ok(response.ok);
       return response.json();
     };
-    const check = () => require("../src/party").verify(cfg, call);
+    const check = () => require("../src/party").verify(cfg, call, owned);
     assert.equal((await check())[managed[0]].now, "JP-1");
+    for (const name of [
+      "cdn.steamserver.net",
+      "cm.steampowered.com",
+      "192.0.2.9",
+    ]) {
+      assert.equal(await request(listener.port, name), "B");
+    }
     for (const domain of [
+      "198.51.100.4",
+      "games.invalid",
+      "store.steampowered.com",
       "www.google.com",
       "accounts.google.com",
       "cloudcode-pa.googleapis.com",

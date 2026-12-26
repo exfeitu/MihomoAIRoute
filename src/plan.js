@@ -1,4 +1,6 @@
 const main = require("./policy");
+const local = require("./local-rules");
+const localPlan = (state) => local.active(state.localRules, state.id);
 const { isDeepStrictEqual: eq } = require("node:util");
 const { createHash } = require("node:crypto");
 const hash = (body) => createHash("sha256").update(body).digest("hex");
@@ -17,7 +19,7 @@ const inventory = (cfg) => {
   return rows.map((r) => ({ ...r, revision: hash(JSON.stringify(r.p)) }));
 };
 // 这里把 policy.js 的 main 函数本身写进覆写脚本。函数内部不能依赖 Node 的 require 或外部变量。
-function render(records, scoped = true, ticket = "") {
+function render(records, scoped = true, ticket = "", rules = []) {
   return (
     "// MihomoAIRoute · generated " +
     ticket +
@@ -27,6 +29,7 @@ function render(records, scoped = true, ticket = "") {
     JSON.stringify(records) +
     ", false, " +
     scoped +
+    (rules.length ? ", " + JSON.stringify(rules) : "") +
     ");\n}\n"
   );
 }
@@ -136,7 +139,7 @@ const managed = ["AI Route·统一出口"];
 const activeRecords = (state) =>
   state.records.filter((x) => eq(x.groups, state.groups));
 const scriptFor = (state) =>
-  render(activeRecords(state), true, state.bindingId);
+  render(activeRecords(state), true, state.bindingId, localPlan(state));
 
 // 只移除能够由上次已验证记录完整复现的部分，保留其余规则、顺序和策略组。
 function withoutRoutes(runtime, state) {
@@ -145,14 +148,27 @@ function withoutRoutes(runtime, state) {
   const n = rules.findIndex(
     (r) => !managed.some((name) => String(r).endsWith("," + name)),
   );
+  // 只有本次提交实际新增的连续前缀可移除。与原订阅重复的规则始终归原来源所有。
+  const start = n === -1 ? rules.length : n;
+  const owned = state.localOwned || [];
+  if (!eq(rules.slice(start, start + owned.length), owned)) throw Error("sync");
   const base = {
     ...runtime,
     "proxy-groups": groups(runtime).filter((g) => !managed.includes(g.name)),
-    rules: rules.slice(n === -1 ? rules.length : n),
+    rules: rules.slice(start + owned.length),
   };
   if (
     !own.length ||
-    !eq(main(structuredClone(base), activeRecords(state)), runtime)
+    !eq(
+      main(
+        structuredClone(base),
+        activeRecords(state),
+        false,
+        true,
+        localPlan(state),
+      ),
+      runtime,
+    )
   )
     throw Error("sync");
   return base;
@@ -167,11 +183,18 @@ function proposed(runtime, state) {
     activeRecords(state),
     false,
     state.scoped,
+    localPlan(state),
   );
   if (
     !eq(
       cfg,
-      main(structuredClone(cfg), activeRecords(state), false, state.scoped),
+      main(
+        structuredClone(cfg),
+        activeRecords(state),
+        false,
+        state.scoped,
+        localPlan(state),
+      ),
     )
   )
     throw Error("repeat");
@@ -185,6 +208,11 @@ function proposed(runtime, state) {
   }
   return cfg;
 }
+function addedRules(cfg, base) {
+  return cfg.rules
+    .slice(0, cfg.rules.length - (base.rules || []).length)
+    .filter((x) => !x.endsWith("," + managed[0]));
+}
 function safeLabel(n) {
   return typeof n === "string" &&
     !/https?:|@|[a-z0-9-]+\.[a-z]{2,}|(?:\d+\.){3}|[a-z0-9]{20}|[\r\n]/i.test(n)
@@ -192,6 +220,7 @@ function safeLabel(n) {
     : "已隐藏";
 }
 module.exports = {
+  addedRules,
   managed,
   scriptFor,
   withoutRoutes,

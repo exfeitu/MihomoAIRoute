@@ -600,6 +600,30 @@ class Preview : RouteTray {
     }
 
     // 在独立目录切换全部配色，不启动监测进程，也不写用户的设置。
+    static void CheckLocalRules(){
+        var sample=new LocalSettings {version=1,groups=LocalRulesSheet.KeysList.ToDictionary(k=>k,k=>false),
+            rows=Enumerable.Range(1,27).Select(i=>new LocalRule {id=i.ToString(),scope="*",kind=i==1?"DOMAIN-SUFFIX":"IP-CIDR",group=i==1?"servers":"ranges",
+            value=i==1?"steamserver.net":"192.0.2."+i+"/32",target="DIRECT",source="未登记 #4 · + rules"}).ToList()};
+        var data=new LocalPreview{settings=sample,defaults=sample,targets=new[]{"示例策略"},profile="sample"};
+        foreach(var dark in new[]{false,true}){
+            Theme.SetDark(dark);
+            using(var form=new LocalRulesSheet(data,(a,b,c,m)=>{throw new Exception("unexpected apply");})){
+                Open(form);var grid=form.Controls.OfType<DataGridView>().Single();
+                Require(grid.RowCount==27 && !sample.enabled,"local rule defaults");
+                form.Controls.OfType<PaperButton>().Single(x=>x.Text=="Steam 服务器").PerformClick();
+                Require(sample.groups["servers"]!=dark && !sample.enabled,"group toggle should not enable master");
+                RenderShot(form,dark?"local-dark":"local-rules");
+                grid.CurrentCell=grid[3,26];
+                form.Controls.OfType<PaperButton>().Single(x=>x.Text=="上移").PerformClick();
+                Require(grid.CurrentCell.RowIndex==25,"rule reorder");
+            }
+            using(var form=new RuleEditor(sample.rows[1],data)){
+                Open(form);RenderShot(form,dark?"local-edit-dark":"local-edit");
+            }
+        }
+        Theme.SetDark(false);
+    }
+
     static void CheckIcons() {
         var root = Path.Combine(output, "icon-test");
         var home = Path.Combine(root, "data");
@@ -699,7 +723,7 @@ class Preview : RouteTray {
             using (var run = user.OpenSubKey(runKey))
                 Require(run != null && (string)run.GetValue("MihomoAIRoute") == "\"" + exe + "\" --tray",
                     "missing or unquoted first-run startup command");
-            using (var d = Sheet.Settings(output, startup, send, ()=>{}, ()=>{}, owner=>{}, owner=>{})) {
+            using (var d = Sheet.Settings(output, startup, send, ()=>{}, ()=>{}, owner=>{}, owner=>{}, owner=>{})) {
                 Open(d);
                 RenderShot(d, "settings");
                 Require(d.Controls.OfType<PaperButton>().Count(b=>b.Enabled&&b.Text.StartsWith("每天 "))==3,"plan buttons");
@@ -815,6 +839,7 @@ class Preview : RouteTray {
                 typeof(Sheet).GetMethod("ProcessCmdKey",Flags).Invoke(d,new object[]{new Message(),Keys.Escape});
                 Require(!d.Visible,"escape did not close the window");
             }
+            CheckLocalRules();
             CheckIcons();
             CheckGeminiRegions();
             CheckSchedule();

@@ -19,6 +19,7 @@ internal sealed class ScheduleRule {
 
 internal sealed class SettingsReply {
     public int reqId;
+    public LocalPreview local;
     public string error;
     public string[] times;
     public Dictionary<string, ScheduleRule> rules;

@@ -1,9 +1,9 @@
 {
   "name": "mihomoairoute",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Windows tray monitor for Clash Party AI routing",
   "scripts": {
-    "test": "node --test",
+    "test": "node --test \"test/*.test.js\"",
     "test:ui": "powershell.exe -NoProfile -File test/Preview.ps1",
     "build": "powershell.exe -NoProfile -File windows/build.ps1",
     "format": "prettier --write src test"

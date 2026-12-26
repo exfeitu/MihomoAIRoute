@@ -10,6 +10,7 @@ const {
   inventory,
   hash,
   proposed,
+  addedRules,
   managed,
   scriptFor,
   withoutRoutes,
@@ -134,6 +135,13 @@ function init(opts, core, group, force = false, choice = {}) {
     groups: [label],
     core,
     scoped: true,
+    ...(old.localRules
+      ? {
+          localRules: old.localRules,
+          localRetired: old.localRetired,
+          localOwned: same ? old.localOwned || [] : [],
+        }
+      : {}),
     bindingId: randomUUID(),
     gpt: choice.gpt !== false,
     geminiRegions: old.geminiRegions || [],
@@ -167,6 +175,8 @@ function init(opts, core, group, force = false, choice = {}) {
       gpt: next.gpt,
     });
   }
+  if (next.localRules && (!same || !next.results))
+    next.localOwned = addedRules(proposed(target, next), target);
   const seed = scriptFor(next);
   next.scriptHash = hash(seed.trim());
   const local = path.join(opts.home, "MihomoAIRoute.js");
@@ -247,7 +257,7 @@ function controller() {
     .readdirSync(prefix)
     .filter((n) => /^MihomoParty\\mihomo-.+-\d+$/i.test(n));
   if (pipes.length !== 1) throw Error("pipe");
-  return (url, data) =>
+  const call = (url, data) =>
     new Promise((resolve, reject) => {
       const req = http.request(
         {
@@ -275,10 +285,12 @@ function controller() {
       req.on("error", () => reject(Error("pipe")));
       req.end(data ? JSON.stringify(data) : undefined);
     });
+  call.kernel = hash(pipes[0]);
+  return call;
 }
 const reload = (opts, call) =>
   call("/configs?force=false", { path: opts.runtime });
-async function verify(cfg, call) {
+async function verify(cfg, call, owned = []) {
   const ps = (await call("/proxies")).proxies;
   if ((await call("/configs")).mode !== "rule") throw Error("mode");
   for (const g of groups(cfg).filter((g) => managed.includes(g.name))) {
@@ -298,6 +310,14 @@ async function verify(cfg, call) {
       rules[i]?.proxy !== target ||
       rules[i]?.type !== type ||
       (type !== "AND" && rules[i].payload !== line.split(",")[1])
+    )
+      throw Error("verify");
+  }
+  const start = cfg.rules.findIndex((line) => !line.endsWith("," + managed[0]));
+  for (const [i, line] of owned.entries()) {
+    if (
+      cfg.rules[start + i] !== line ||
+      !require("./local-rules").kernelMatch(rules[start + i], line)
     )
       throw Error("verify");
   }
@@ -330,9 +350,10 @@ function syntax(opts, core, body) {
 }
 // 只恢复仍处于“原内容”或“本次写入内容”的文件。出现第三种内容说明可能有人改过，保留现场。
 async function rollback(opts, call) {
-  const { folder, script, id, expected } = json(opts.pending);
+  const { folder, script, id, expected, registry } = json(opts.pending);
   if (yaml(opts.profiles).current !== id) throw Error("recover");
   const files = [script, opts.runtime, opts.db];
+  if (registry) files.push(opts.overrides);
   const originals = files.map((p) =>
     fs.readFileSync(path.join(folder, path.basename(p))),
   );
@@ -341,40 +362,71 @@ async function rollback(opts, call) {
     if (now !== expected[i] && now !== hash(originals[i]))
       throw Error("recover");
   }
-  files.forEach((p, i) => atomic(p, originals[i]));
+  for (const [i, p] of files.entries()) {
+    const now = hash(fs.readFileSync(p));
+    if (now === hash(originals[i])) continue;
+    if (now !== expected[i]) throw Error("recover");
+    atomic(p, originals[i]);
+  }
   await reload(opts, call);
   const cfg = yaml(opts.runtime);
   if (groups(cfg).some((g) => managed.includes(g.name)))
-    await verify(cfg, call);
+    await verify(cfg, call, json(opts.db).localOwned);
   fs.unlinkSync(opts.pending);
 }
 // 先校验，后写入。配置没有变化时仍需核对内核实际状态，但可以省去重载。
-async function commit(opts, snap, state, call, validate = syntax) {
+async function commit(
+  opts,
+  snap,
+  state,
+  call,
+  validate = syntax,
+  protection = null,
+) {
   const cfg = proposed(snap.base, state);
+  if (state.localRules) state.localOwned = addedRules(cfg, snap.base);
   const code = scriptFor(state);
   const body = Y.stringify(cfg, { lineWidth: 0 });
   if (!eq(cfg, Y.parse(body))) throw Error("yaml");
   state.scriptHash = hash(code.trim());
   const same =
+    !snap.transition &&
     eq(cfg, snap.runtime) &&
     hash(read(snap.script).trim()) === state.scriptHash;
   if (!same) validate(opts, state.core, body);
   if ((await call("/configs")).mode !== "rule") throw Error("mode");
   if (same) {
-    await verify(cfg, call);
+    await verify(cfg, call, state.localOwned);
     snap.guard();
     atomic(opts.db, JSON.stringify(state));
     return;
   }
+  const previous = protection ? await protection.checkExit(call, state) : null;
   snap.guard();
   const folder = fs.mkdtempSync(
-    path.join(opts.home, "backup-" + Date.now() + "-"),
+    path.join(
+      opts.home,
+      (snap.transition ? "migration-" : "backup-") + Date.now() + "-",
+    ),
   );
   const files = [snap.script, opts.runtime, opts.db];
   // 下面三个数组按相同顺序对应覆写、运行配置和检测状态。恢复时也要沿用此顺序。
   const contents = [code, body, JSON.stringify(state)];
+  if (snap.transition) {
+    files.push(opts.overrides);
+    contents.push(snap.transition.body);
+  }
   for (const p of files)
     fs.copyFileSync(p, path.join(folder, path.basename(p)));
+  if (protection) {
+    if (!snap.transition)
+      fs.copyFileSync(opts.overrides, path.join(folder, "override.yaml"));
+    else
+      snap.transition.files.forEach((file, i) =>
+        fs.copyFileSync(file, path.join(folder, "source-" + i + ".yaml")),
+      );
+    fs.copyFileSync(opts.profiles, path.join(folder, "profile.yaml"));
+  }
   snap.guard();
   // 单个文件的原子替换无法保证三个文件同时成功。先记下备份位置和预期内容，
   // 写入过程中若意外退出，下次 tick 会先处理这份 pending.json。
@@ -383,21 +435,50 @@ async function commit(opts, snap, state, call, validate = syntax) {
     JSON.stringify({
       folder,
       id: state.id,
+      registry: !!snap.transition,
       script: snap.script,
       expected: contents.map(hash),
     }),
   );
   try {
-    files.forEach((p, i) => atomic(p, contents[i]));
+    const watchdog = protection ? await protection.arm(opts, folder) : () => {};
+    if (json(opts.pending).folder !== folder) throw Error("recover");
+    snap.guard();
+    watchdog();
+    for (const [i, p] of files.entries()) {
+      if (
+        hash(fs.readFileSync(p)) !==
+        hash(fs.readFileSync(path.join(folder, path.basename(p))))
+      )
+        throw Error("changed");
+      atomic(p, contents[i]);
+    }
     await reload(opts, call);
     await sleep(1100);
-    await verify(cfg, call);
+    await verify(cfg, call, state.localOwned);
+    if (protection && (await protection.checkExit(call, state)) !== previous)
+      throw Error("localExit");
+    if (snap.checkSources) snap.checkSources();
+    watchdog();
+    if (
+      !files.every((p, i) => hash(fs.readFileSync(p)) === hash(contents[i])) ||
+      json(opts.pending).folder !== folder
+    )
+      throw Error("changed");
     fs.unlinkSync(opts.pending);
   } catch {
     try {
-      await rollback(opts, call);
+      if (fs.existsSync(opts.pending) && json(opts.pending).folder === folder)
+        await rollback(opts, call);
     } catch {
       throw Error("recover");
+    }
+    if (protection) {
+      try {
+        await protection.checkExit(call, json(opts.db));
+      } catch {
+        throw Error("localRestored");
+      }
     }
     throw Error("rollback");
   }

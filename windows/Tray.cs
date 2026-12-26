@@ -262,8 +262,17 @@ partial class RouteTray : Form {
         }
     }
 
+    async void ChooseRules(Form owner) {
+        owner.Enabled=false;
+        var reply=await RuleSettings("get",null,null,false);
+        if(owner.IsDisposed)return;
+        owner.Enabled=true;
+        if(reply.local==null){Sheet.Tell(owner,"无法读取本地规则",reply.error);return;}
+        using(var editor=new LocalRulesSheet(reply.local,RuleSettings))editor.ShowDialog(owner);
+    }
+
     void Settings() {
-        using (var dialog = Sheet.Settings(Home, loginStartup, RequestSchedule, Rebind, () => UpdateLauncher.Open(this), ChooseIcon, ChooseRegions))
+        using (var dialog = Sheet.Settings(Home, loginStartup, RequestSchedule, Rebind, () => UpdateLauncher.Open(this), ChooseIcon, ChooseRegions, ChooseRules))
             dialog.ShowDialog(this);
     }
     void Rebind() {

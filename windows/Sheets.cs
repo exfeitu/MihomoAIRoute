@@ -83,7 +83,7 @@ internal class Sheet : Form {
         box.LostFocus += (s, e) => panel.Invalidate();
     }
 
-    internal static Sheet Settings(string dataPath,LoginStartup startup,ScheduleRequest request,Action onRebind=null,Action onUpdate=null,Action<Form> chooseIcon=null,Action<Form> chooseRegions=null){
+    internal static Sheet Settings(string dataPath,LoginStartup startup,ScheduleRequest request,Action onRebind=null,Action onUpdate=null,Action<Form> chooseIcon=null,Action<Form> chooseRegions=null,Action<Form> chooseRules=null){
         var form=new Sheet("监测设置",onUpdate!=null?518:onRebind!=null?468:418,"完成",false);
         var keys=new[]{"check","top","full"};
         var titles=new[]{"检查订阅变化","复测优先节点","全量检测"};
@@ -162,7 +162,11 @@ internal class Sheet : Form {
         };
         if(chooseRegions!=null){
             var regions=new PaperButton(form,"Gemini 地区优先级","row","spark",()=>chooseRegions(form));
-            regions.Place(26,278,428,40);
+            regions.Place(26,278,chooseRules==null?428:210,40);
+        }
+        if(chooseRules!=null){
+            var rules=new PaperButton(form,"本地分流规则","row","nodes",()=>chooseRules(form));
+            rules.Place(242,278,212,40);
         }
         var local=new PaperButton(form,"打开本地数据目录","row","folder",()=>{
             try{Process.Start("explorer.exe","\""+dataPath+"\"");}

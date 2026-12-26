@@ -133,7 +133,8 @@ partial class RouteTray {
     // 有 type 的消息按用途分发，普通监测状态没有 type，最后按 MonitorUpdate 读取。
     void HandleEngineLine(string line) {
         try {
-            if (line.IndexOf("\"type\":\"schedule\"", StringComparison.Ordinal) >= 0 ||
+            if (line.IndexOf("\"type\":\"local_rules\"", StringComparison.Ordinal) >= 0 ||
+                line.IndexOf("\"type\":\"schedule\"", StringComparison.Ordinal) >= 0 ||
                 line.IndexOf("\"type\":\"gemini_regions\"", StringComparison.Ordinal) >= 0 ||
                 line.IndexOf("\"type\":\"route_bind\"", StringComparison.Ordinal) >= 0) {
                 var reply = json.Deserialize<SettingsReply>(line);
@@ -209,6 +210,10 @@ partial class RouteTray {
     // 地区顺序可能涉及内核校验与重载，比普通计划保存耗时更长。
     Task<SettingsReply> SaveRegions(string[] regions) {
         return RequestSettings(id => new { cmd = "gemini_regions", reqId = id, regions }, 60000);
+    }
+
+    Task<SettingsReply> RuleSettings(string action, LocalSettings settings, string revision, bool migrate) {
+        return RequestSettings(id => new { cmd = "local_rules", reqId = id, action, settings, revision, migrate }, 120000);
     }
 
     Task<SettingsReply> BindRoute(string core, string group, string profileId, bool gpt) {

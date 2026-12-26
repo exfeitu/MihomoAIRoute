@@ -1,6 +1,6 @@
 // 这个函数有两种用途。inspect 为 true 时只收集节点信息，否则返回分流配置。
 // plan.render 会把整个函数序列化给 Clash Party，保持函数自包含。修改函数体后要验证生成的覆写。
-function main(config, tested = [], inspect = false, scoped = true) {
+function main(config, tested = [], inspect = false, scoped = true, local = []) {
   // 独立命名空间。遇到已有同名组时停止，不能根据名称推断脚本所有权。
   const group = "AI Route·统一出口";
   const managed = [group];
@@ -111,7 +111,66 @@ function main(config, tested = [], inspect = false, scoped = true) {
       cc: country(p.name),
       task: taskRegion.includes(country(p.name)),
     }));
-  if (!matches.length) return config;
+  // Clash Party 只传 config，没有订阅 ID。当前订阅规则还必须匹配原组和已检测端点。
+  // 未绑定订阅只接收全局规则；同名但端点完全不同的订阅不能认领个人规则。
+  const scopedMatch = !!t && identities.some((id) => matchSet.has(id));
+  const rules = config.rules || [];
+  const injected = [];
+  if (local.length) {
+    const normalize = (line) =>
+      String(line)
+        .split(",")
+        .map((x, i) => (i === 2 ? x.trim() : x.trim().toLowerCase()))
+        .join(",");
+    const existing = new Set(rules.map(normalize));
+
+    // 只判断能静态证明的交集。保留已有直连和拒绝边界，不能靠前插改写它们。
+    const boundaries = Array.from(existing, (s) => s.split(",")).filter(
+      ([, , a]) => ["DIRECT", "REJECT", "REJECT-DROP"].includes(a),
+    );
+    const within = (v, suffix) => v === suffix || v.endsWith("." + suffix);
+    const network = (v) => {
+      const [ip, bits] = v.split("/");
+      return [
+        ip.split(".").reduce((n, x) => 256 * n + Number(x), 0),
+        Number(bits),
+      ];
+    };
+    function overlaps([a, x], [b, y]) {
+      if (a === b && x === y) return true;
+      if (a === "ip-cidr" && b === a) {
+        const [u, m] = network(x),
+          [v, n] = network(y);
+        const size = 2 ** (32 - Math.min(m, n));
+        return Math.floor(u / size) === Math.floor(v / size);
+      }
+      if (!a.startsWith("domain") || !b.startsWith("domain")) return false;
+      return (
+        (a === "domain-suffix" && within(y, x)) ||
+        (b === "domain-suffix" && within(x, y)) ||
+        (a === "domain-keyword" && y.includes(x)) ||
+        (b === "domain-keyword" && x.includes(y))
+      );
+    }
+    for (const item of local) {
+      if (!item.global && !scopedMatch) continue;
+      const target = item.line.split(",")[2];
+      if (target !== "DIRECT" && !groupNames.has(target)) continue;
+      const key = normalize(item.line);
+      if (existing.has(key)) continue;
+      const parts = key.split(",");
+      if (
+        boundaries.some((rule) => rule[2] !== target && overlaps(parts, rule))
+      )
+        continue;
+      existing.add(key);
+      injected.push(item.line);
+    }
+  }
+  if (!matches.length) {
+    if (injected.length) config.rules = injected.concat(rules);
+    return config;
+  }
   // 只允许同一次检测的端点与配置。无结果、组名歧义和新增节点均不能猜测可用性。
   const eligible = new Map();
   const useGPT = matches.some((record) => record.gpt !== false);
@@ -155,7 +214,6 @@ function main(config, tested = [], inspect = false, scoped = true) {
   // 只匹配专用主机。共享 Google 登录、静态资源和开发接口必须同时匹配应用。
   // 不用 google.com / googleapis.com 后缀，也不使用关键词兜底。
   const first = [];
-  const rules = config.rules || [];
   const exact = (host, dest) => first.push("DOMAIN," + host + "," + dest);
   for (const host of [
     "gemini.google.com",
@@ -219,7 +277,7 @@ function main(config, tested = [], inspect = false, scoped = true) {
     ])
       exact(host, group);
   }
-  config.rules = first.concat(rules);
+  config.rules = first.concat(injected, rules);
   return config;
 }
 

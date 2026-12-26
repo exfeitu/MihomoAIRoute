@@ -182,7 +182,7 @@ async function run(opts, command, send) {
       const state = json(opts.db);
       const snap = snapshot(opts, state);
       const api = controller();
-      const ps = await verify(snap.runtime, api);
+      const ps = await verify(snap.runtime, api, state.localOwned);
       const current = (name) =>
         ps[name]?.now === "REJECT"
           ? "无合格节点 · 已阻止"
@@ -323,6 +323,98 @@ async function run(opts, command, send) {
 
   const { meter, handle: handleMeterMessage } = connectMeter(opts, send);
 
+  async function localRequest(msg) {
+    const reply = { type: "local_rules", reqId: msg.reqId };
+    if (
+      busy ||
+      closing ||
+      fs.existsSync(opts.pending) ||
+      (paused && msg.action === "save")
+    )
+      return send({ ...reply, error: "正在检测、暂停或恢复中，请稍后再试。" });
+    busy = true;
+    try {
+      const state = json(opts.db),
+        snap = snapshot(opts, state),
+        api = controller();
+      await verify(snap.runtime, api, state.localOwned);
+      const result = require("./local-preview").preview(
+        opts,
+        snap,
+        state,
+        (await api("/rules")).rules,
+        { ...msg, kernel: api.kernel },
+      );
+      if (msg.action === "save") {
+        if (result.reply.revision !== msg.revision) throw Error("changed");
+        emit("正在校验本地分流规则");
+        const local = require("./local-rules");
+        if (
+          !result.transition &&
+          eq(
+            local.active(state.localRules, state.id),
+            local.active(result.next.localRules, state.id),
+          )
+        ) {
+          result.guard();
+          atomic(
+            opts.db,
+            JSON.stringify({ ...state, localRules: result.next.localRules }),
+          );
+        } else {
+          await commit(
+            opts,
+            {
+              ...snap,
+              base: result.base,
+              transition: result.transition,
+              checkSources: result.checkSources,
+              guard: result.guard,
+            },
+            result.next,
+            api,
+            undefined,
+            require("./local-guard"),
+          );
+        }
+        refresh = true;
+        backoff = 0;
+      }
+      send({ ...reply, local: result.reply });
+    } catch (e) {
+      const key = e.bindingCode || e.message;
+      const reason = {
+        localRestored: "已恢复旧配置，但网络仍未通过校验，请检查代理连接。",
+        localHold: "不能证明全部订阅等价，保留旧来源。请关闭迁移选项后预览。",
+        localRecheck:
+          "请先在 Clash Party 重新应用并重启，再检查旧来源和新规则。",
+        localScope: "订阅无法区分或读取不完整，不能安全应用当前订阅专属规则。",
+        localGroup: "策略组不存在或不能跨订阅使用，请改选当前订阅。",
+        localGeo: "缺少 geosite.dat，请关闭国内游戏分类或先在客户端更新数据。",
+        localFormat: "规则格式、ID 或配置版本无效。",
+        localConflict: "相同条件有不同目标或参数，请逐条关闭冲突项。",
+        localExit: "无法验证合格的 AI 出口与 TLS 连接，已取消应用。",
+        localWatch: "看护进程未就绪。",
+        sync: "配置与当前订阅不同步，请先在 Clash Party 重新应用。",
+      };
+      const index = /^localInvalid:(\d+)$/.exec(key);
+      send({
+        ...reply,
+        error: index
+          ? "第 " + index[1] + " 条规则的值或参数有误。"
+          : reason[key] ||
+            guidance[key]?.[0] ||
+            errors[key] ||
+            "读取或校验失败，请检查绑定和本地配置。",
+      });
+    } finally {
+      busy = false;
+      if (closing) process.exit();
+      if (msg.action === "save") emit(idle());
+      arm();
+    }
+  }
+
   function handleSchedule(msg) {
     const reply = { type: "schedule", reqId: msg.reqId };
     try {
@@ -393,7 +485,8 @@ async function run(opts, command, send) {
     if (cmd.startsWith("{")) {
       try {
         const msg = JSON.parse(cmd);
-        if (msg.cmd === "schedule") handleSchedule(msg);
+        if (msg.cmd === "local_rules") localRequest(msg);
+        else if (msg.cmd === "schedule") handleSchedule(msg);
         else if (msg.cmd === "route_bind") bind(msg);
         else if (msg.cmd === "gemini_regions") {
           if (busy || paused || closing)
@@ -448,15 +541,48 @@ async function cli() {
   const [command, core, group] = process.argv.slice(2);
   if (
     process.platform !== "win32" ||
-    !["watch", "full", "top", "init", "reinit", "check", "detect"].includes(
-      command,
-    )
+    ![
+      "watch",
+      "full",
+      "top",
+      "init",
+      "reinit",
+      "check",
+      "detect",
+      "local-guard",
+    ].includes(command)
   )
     throw Error("setup");
   const home =
     process.env.MIHOMO_AI_ROUTE_HOME ||
     path.join(path.dirname(path.resolve(process.argv[1])), "data");
   const opts = paths(home, path.join(process.env.APPDATA, "mihomo-party"));
+  if (command === "local-guard") {
+    if (
+      !process.send ||
+      !process.connected ||
+      !core ||
+      path.dirname(core) !== home
+    )
+      throw Error("setup");
+    const guard = require("./local-guard");
+    process.send("ready");
+    try {
+      await guard.supervise(
+        opts,
+        core,
+        () => process.connected,
+        async () => {
+          const api = controller();
+          await rollback(opts, api);
+          await guard.checkExit(api, json(opts.db));
+        },
+      );
+    } finally {
+      if (process.connected) process.disconnect();
+    }
+    return;
+  }
   if (command === "detect") {
     console.log(JSON.stringify(detect(opts)));
     return;
