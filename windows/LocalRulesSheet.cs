@@ -10,7 +10,7 @@ using System.Windows.Forms;
 // 编辑器只持有草稿。保存前用后台刚读到的订阅、内核和覆写生成预览票据。
 internal sealed class LocalRule {
     public string id, source, scope, group, kind, value, target;
-    public bool enabled, noResolve;
+    public bool enabled, noResolve, excludeSteam;
 }
 internal sealed class LocalSettings {
     public int version;

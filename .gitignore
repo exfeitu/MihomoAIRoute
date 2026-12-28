@@ -2,6 +2,8 @@ node_modules/
 dist/
 data/
 build/ui/
+build/notifications-*/
+build/release-*/
 build/flags/
 build/icons/
 build/assets.rsp

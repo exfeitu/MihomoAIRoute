@@ -152,6 +152,75 @@ test("binding reasons, confirmation, normalized text and runtime ownership", (t)
   write(opts.profiles, { current: "another", items: [] });
   reason("inactive");
 });
+test(
+  "first binding compiles available game categories into the standalone override",
+  { skip: !process.env.ROUTE_TEST_CORE },
+  (t) => {
+    const { opts, group, base, read, apply } = setup(t);
+    require("./game-sites.cjs")(path.join(opts.party, "work"));
+    party.init(opts, process.env.ROUTE_TEST_CORE, group, true, {
+      confirmed: true,
+    });
+    const state = read();
+    assert.equal(state.localRules.groups.games, true);
+    assert.equal(state.localOwned.length, 4);
+    for (const category of ["category-games-cn", "category-games@cn"]) {
+      const line = state.localOwned.find((s) =>
+        s.includes("GEOSITE," + category + ")"),
+      );
+      assert.ok(line.endsWith(",DIRECT"));
+      assert.match(line, /NOT,\(\(DOMAIN-SUFFIX,steamcommunity\.com/);
+    }
+    apply();
+    assert.deepEqual(party.snapshot(opts, state).base, base);
+    state.localRules.groups.games = false;
+    assert.deepEqual(
+      proposed(base, state).rules,
+      party
+        .json(opts.runtime)
+        .rules.filter((rule) => !rule.includes("GEOSITE,")),
+    );
+  },
+);
+test("default Steam rules preserve pre-existing subscription and override ownership", (t) => {
+  for (const fromOverride of [false, true]) {
+    const { opts, profileFile, base, bind, apply, read, write } = setup(t);
+    // 模拟订阅原有规则，以及仅由前一个覆写追加的规则。
+    base.rules.unshift("DOMAIN,steampipe.akamaized.net,DIRECT");
+    if (!fromOverride) write(profileFile, base);
+    write(opts.runtime, base);
+    bind();
+    apply();
+    const state = read();
+    assert.deepEqual(state.localOwned, [
+      "DOMAIN-SUFFIX,steamcontent.com,DIRECT",
+    ]);
+    const snap = party.snapshot(opts, state);
+    assert.deepEqual(snap.base, base);
+    bind();
+    apply();
+    assert.deepEqual(read().localOwned, state.localOwned);
+    assert.deepEqual(party.snapshot(opts, read()).base, base);
+    state.localRules.enabled = false;
+    assert.deepEqual(
+      proposed(snap.base, state).rules.slice(-base.rules.length),
+      base.rules,
+    );
+  }
+});
+test("pre-existing rejections take priority over Steam defaults", (t) => {
+  const { opts, profileFile, base, bind, apply, read, write } = setup(t);
+  base.rules.unshift(
+    "DOMAIN-SUFFIX,akamaized.net,REJECT",
+    "DOMAIN,blocked.steamcontent.com,REJECT-DROP",
+  );
+  write(profileFile, base);
+  write(opts.runtime, base);
+  bind();
+  apply();
+  assert.deepEqual(read().localOwned, []);
+  assert.deepEqual(party.snapshot(opts, read()).base, base);
+});
 test("two profile layouts keep Steam, DIRECT, custom AI groups and reject unverified exits", (t) => {
   for (const profile of ["first", "second"]) {
     const { opts, base, bind, apply, read } = setup(t, profile);
@@ -185,7 +254,15 @@ test("two profile layouts keep Steam, DIRECT, custom AI groups and reject unveri
     assert.deepEqual(next, proposed(base, state));
     assert.deepEqual(withoutRoutes(next, state), base);
     assert.deepEqual(next["proxy-groups"].at(-1).proxies, ["JP-1", "SG-2"]);
-    const added = next.rules.slice(0, -base.rules.length);
+    const downloads = [
+      "DOMAIN-SUFFIX,steamcontent.com,DIRECT",
+      "DOMAIN,steampipe.akamaized.net,DIRECT",
+    ];
+    assert.deepEqual(initial.localOwned, downloads);
+    assert.deepEqual(withoutRoutes(reject, initial), base);
+    const prefix = next.rules.slice(0, -base.rules.length);
+    assert.deepEqual(prefix.slice(-2), downloads);
+    const added = prefix.slice(0, -2);
     assert.ok(added.every((r) => r.endsWith("," + managed[0])));
     for (const d of [
       "gemini.google.com",
@@ -220,7 +297,10 @@ test("two profile layouts keep Steam, DIRECT, custom AI groups and reject unveri
     assert.ok(!run(base, optOut).rules.some((r) => /openai|chatgpt/.test(r)));
     const other = structuredClone(base);
     other["proxy-groups"][0].name = "unbound";
-    assert.deepEqual(run(other, state), other);
+    assert.deepEqual(run(other, state), {
+      ...other,
+      rules: [...downloads, ...other.rules],
+    });
   }
 });
 test(

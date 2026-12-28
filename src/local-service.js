@@ -14,7 +14,8 @@ const reason = {
   localRecheck: "请先在 Clash Party 重新应用并重启，再检查旧来源和新规则。",
   localScope: "订阅无法区分或读取不完整，不能安全应用当前订阅专属规则。",
   localGroup: "策略组不存在或不能跨订阅使用，请改选当前订阅。",
-  localGeo: "缺少 geosite.dat，请关闭国内游戏分类或先在客户端更新数据。",
+  localGeo:
+    "本机游戏分类不可用，请更新 geosite.dat 后恢复默认或关闭缺失的分类。",
   localFormat: "规则格式、ID 或配置版本无效。",
   localConflict: "相同条件有不同目标或参数，请逐条关闭冲突项。",
   localExit: "无法验证合格的 AI 出口与 TLS 连接，已取消应用。",

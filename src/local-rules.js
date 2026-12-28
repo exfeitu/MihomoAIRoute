@@ -1,4 +1,5 @@
 // 只把启用的规则编译进覆写。来源、开关和其他订阅的草稿留在本机。
+const games = require("./game-sites");
 const { isIPv4 } = require("node:net");
 const { createHash } = require("node:crypto");
 const digest = (s) => createHash("sha256").update(s).digest("hex");
@@ -50,17 +51,35 @@ function parse(line, source, scope, group = "custom") {
     noResolve: opt === "no-resolve",
   };
 }
-function defaults() {
+// 仅覆盖 Steam 内容分发域名。Akamai 的其他租户、商店和社区继续由订阅决定。
+const steamDownloads = [
+  "DOMAIN-SUFFIX,steamcontent.com,DIRECT",
+  "DOMAIN,steampipe.akamaized.net,DIRECT",
+];
+function defaults(available = games.categories) {
   const rows = [
+    ...steamDownloads,
     "DOMAIN-SUFFIX,steamserver.net,DIRECT",
     "DOMAIN-SUFFIX,cm.steampowered.com,DIRECT",
-    "GEOSITE,category-games@cn,DIRECT",
+    ...games.categories.map((name) => "GEOSITE," + name + ",DIRECT"),
     "DOMAIN-KEYWORD,steamcommunity,INHERIT",
-  ].map((s) => parse(s, "内置", "*", "steam"));
+  ].map((line) => {
+    const row = parse(line, "内置", "*", "steam");
+    if (row.group === "games") {
+      row.excludeSteam = true;
+      row.enabled = available.includes(row.value);
+    } else row.enabled = steamDownloads.includes(line);
+    return row;
+  });
   return {
     version: 1,
-    enabled: false,
-    groups: Object.fromEntries(categories.map((k) => [k, false])),
+    enabled: true,
+    groups: Object.fromEntries(
+      categories.map((k) => [
+        k,
+        k === "servers" || (k === "games" && available.length > 0),
+      ]),
+    ),
     rows,
   };
 }
@@ -84,7 +103,7 @@ function valid(r) {
     return ip % 2 ** (32 - Number(m[2])) === 0;
   }
   if (r.kind === "PROCESS-NAME") return !/[\\/:*?"<>|]/.test(v);
-  if (r.kind === "GEOSITE") return v === "category-games@cn";
+  if (r.kind === "GEOSITE") return games.categories.includes(v);
   if (r.kind === "DOMAIN-KEYWORD") return /^[\w.-]+$/.test(v);
   return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]*$/i.test(
     v,
@@ -135,12 +154,20 @@ function clean(input) {
     )
       throw Error("localFormat");
     ids.add(r.id);
+    if (item.excludeSteam === true && r.kind === "GEOSITE")
+      r.excludeSteam = true;
     r.enabled = item.enabled;
     r.noResolve = item.noResolve;
     if (!valid(r)) throw Error("localInvalid:" + (index + 1));
     return r;
   });
   return { version: 1, enabled: input.enabled, groups, rows };
+}
+// 仅新预设排除 Steam。旧草稿继续按保存时的规则生成，防止升级改变绑定。
+function compiledLine(r) {
+  return r.kind === "GEOSITE" && r.excludeSteam && r.target === "DIRECT"
+    ? games.directRule(r.value)
+    : lineOf(r);
 }
 function active(settings, id) {
   if (!settings?.enabled) return [];
@@ -163,6 +190,7 @@ function active(settings, id) {
       continue;
     }
     const entry = { global: r.scope === "*", line };
+    if (r.excludeSteam) entry.compiled = compiledLine(r);
     seen.set(k, entry);
     out.push(entry);
   }
@@ -170,6 +198,7 @@ function active(settings, id) {
 }
 // 仅比较可判定的静态条件。共享域名的进程条件和外部规则集不猜测。
 function matches(line, r) {
+  if (r.excludeSteam && line === compiledLine(r)) return true;
   const [type, value] = matchKey(line).split(","),
     v = r.value.toLowerCase();
   if (type === "match") return true;
@@ -191,6 +220,7 @@ function matches(line, r) {
   );
 }
 function kernelMatch(rule, line) {
+  if (line.startsWith("AND,")) return games.kernelMatch(rule, line);
   const [kind, value, target] = line.split(",").map((s) => s.trim());
   return (
     rule?.type?.toLowerCase() === kinds[kind]?.toLowerCase() &&
@@ -201,6 +231,7 @@ function kernelMatch(rule, line) {
 module.exports = {
   active,
   clean,
+  compiledLine,
   defaults,
   digest,
   key,

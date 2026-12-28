@@ -45,7 +45,11 @@ const steam = [
     (_, i) => "IP-CIDR,192.0.2." + i + "/32,DIRECT",
   ),
 ];
-function setup(t, other = true) {
+const downloads = [
+  "DOMAIN-SUFFIX,steamcontent.com,DIRECT",
+  "DOMAIN,steampipe.akamaized.net,DIRECT",
+];
+function setup(t, { other = true, legacy = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "route-local-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const opts = p.paths(home, home);
@@ -89,6 +93,10 @@ function setup(t, other = true) {
   const state = plan.merge(rows, s, { kind: "full", rows }, [
     { id: rows[0].id, ai: true, loc: "JP", score: 1, rounds: [1, 1, 1] },
   ]);
+  if (legacy) {
+    delete state.localRules;
+    delete state.localOwned;
+  }
   const code = plan.scriptFor(state);
   state.scriptHash = plan.hash(code.trim());
   write(opts.db, state);
@@ -131,11 +139,108 @@ function setup(t, other = true) {
   return { opts, loaded, open, commit, call, reloads: () => reloads };
 }
 const checked = { arm: async () => () => {}, checkExit: async () => "JP-1" };
-test("27 typo rules and ten effective entries remain read-only until explicit opt-in", (t) => {
+test("new bindings and reset enable only Steam downloads while keeping community and imported suggestions", async (t) => {
+  const { opts, open, commit } = setup(t);
+  const state = p.json(opts.db);
+  assert.deepEqual(state.localOwned, downloads);
+  const before = read(opts.runtime);
+  const { reply, config } = open();
+  assert.deepEqual(config, before);
+  assert.deepEqual(reply.settings, reply.defaults);
+  assert.deepEqual(
+    local.active(reply.settings, "p0").map((r) => r.line),
+    downloads,
+  );
+  assert.equal(
+    reply.settings.rows.find((r) => r.group === "community").target,
+    "INHERIT",
+  );
+  assert.match(reply.summary, /steamcommunity +#\d+ Proxy → #\d+ Proxy/);
+  assert.ok(
+    reply.settings.rows.some((r) => r.group === "custom" && !r.enabled),
+  );
+  const settings = reply.settings;
+  settings.groups.servers = false;
+  await commit(open({ settings }), checked);
+  const disabled = open();
+  assert.deepEqual(disabled.next.localOwned, []);
+  assert.equal(disabled.reply.settings.groups.servers, false);
+  assert.deepEqual(open({ settings: disabled.reply.defaults }).config, before);
+  const saved = p.json(opts.db);
+  p.init(opts, process.execPath, undefined, true, { confirmed: true });
+  assert.deepEqual(p.json(opts.db).localRules, saved.localRules);
+  assert.deepEqual(p.json(opts.db).localOwned, []);
+});
+test(
+  "domestic game categories are optional and never inferred from a filename",
+  { skip: !process.env.ROUTE_TEST_CORE },
+  (t) => {
+    const { opts, open } = setup(t);
+    const state = p.json(opts.db);
+    state.core = process.env.ROUTE_TEST_CORE;
+    write(opts.db, state);
+    const dir = path.join(opts.party, "work");
+    const writeSites = require("./game-sites.cjs");
+    const enabled = () =>
+      open({ action: "get" })
+        .reply.defaults.rows.filter((r) => r.enabled && r.group === "games")
+        .map((r) => r.value);
+    assert.deepEqual(enabled(), []);
+    writeSites(dir, false, true);
+    assert.deepEqual(enabled(), ["category-games@cn"]);
+    writeSites(dir, true, false);
+    assert.deepEqual(enabled(), ["category-games-cn"]);
+    writeSites(dir);
+    const { settings, defaults } = open({ action: "get" }).reply;
+    assert.equal(settings.groups.games, false);
+    assert.equal(defaults.groups.games, true);
+    const reset = open({ settings: defaults });
+    assert.equal(reset.next.localOwned.length, 4);
+    assert.match(reset.reply.summary, /category-games-cn .*DIRECT/);
+    defaults.groups.servers = false;
+    const onlyGames = open({ settings: defaults });
+    assert.equal(onlyGames.next.localOwned.length, 2);
+    assert.ok(
+      onlyGames.next.localOwned.every((line) =>
+        line.includes("GEOSITE,category-games"),
+      ),
+    );
+    writeSites(dir, false, false);
+    assert.throws(reset.guard, /changed/);
+    assert.deepEqual(enabled(), []);
+    assert.throws(() => open({ settings: defaults }), /localGeo/);
+  },
+);
+test("an identical downloaded suggestion does not disable or duplicate the preset", (t) => {
   const { opts, open } = setup(t);
+  write(path.join(opts.party, "override", "steam.yaml"), {
+    "+rules": downloads,
+  });
+  const { reply, next } = open();
+  assert.deepEqual(next.localOwned, downloads);
+  for (const line of downloads)
+    assert.equal(
+      reply.settings.rows.filter((r) => local.lineOf(r) === line).length,
+      1,
+    );
+});
+test("legacy bindings without a saved draft stay opt-in until reset", (t) => {
+  const { opts, open } = setup(t, { legacy: true });
+  const { reply, config } = open();
+  assert.deepEqual(config, read(opts.runtime));
+  assert.equal(reply.settings.enabled, false);
+  assert.deepEqual(
+    open({ settings: reply.defaults }).next.localOwned,
+    downloads,
+  );
+  p.init(opts, process.execPath, undefined, true, { confirmed: true });
+  assert.equal(p.json(opts.db).localRules, undefined);
+});
+test("27 typo rules and ten effective entries remain read-only until explicit opt-in", (t) => {
+  const { opts, open } = setup(t, { legacy: true });
   const before = fs.readFileSync(opts.runtime);
   const { reply, config } = open();
-  assert.equal(reply.settings.rows.length, 37);
+  assert.equal(reply.settings.rows.length, 40);
   assert.equal(reply.settings.enabled, false);
   assert.match(reply.summary, /已启用但未生效/);
   assert.match(reply.summary, /steamcommunity +#\d+ Proxy → #\d+ Proxy/);
@@ -143,7 +248,7 @@ test("27 typo rules and ten effective entries remain read-only until explicit op
   assert.match(reply.summary, /3\/3/);
   assert.match(reply.summary, /2\/2/);
   assert.deepEqual(
-    reply.settings.rows.slice(0, 10).map(local.lineOf),
+    reply.settings.rows.slice(2, 12).map(local.lineOf),
     direct.map((s) =>
       s
         .split(",")
@@ -157,7 +262,7 @@ test("27 typo rules and ten effective entries remain read-only until explicit op
   for (const r of settings.rows) r.enabled = true;
   settings.groups.servers = true;
   const z = open({ settings });
-  assert.deepEqual(z.next.localOwned, steam.slice(0, 2));
+  assert.deepEqual(z.next.localOwned, [...downloads, ...steam.slice(0, 2)]);
   assert.equal(
     z.config.rules[0],
     "DOMAIN,gemini.google.com," + plan.managed[0],
@@ -190,7 +295,8 @@ test("27 typo rules and ten effective entries remain read-only until explicit op
 });
 test("scoped values, IP options, conflict handling, no duplicate rules across saves and rescans", async (t) => {
   const { opts, open, commit, reloads } = setup(t);
-  const settings = local.defaults();
+  const settings = local.defaults([]);
+  settings.groups.servers = false;
   settings.enabled = settings.groups.custom = true;
   function add(line, scope = "p0") {
     settings.rows.push({ ...local.parse(line, "user", scope), enabled: true });
@@ -234,7 +340,7 @@ test("scoped values, IP options, conflict handling, no duplicate rules across sa
   assert.throws(() => open({ settings }), /localConflict/);
 });
 test("all profiles must be equivalent before disabling sources; cleanup requires another core", async (t) => {
-  const { opts, open, commit } = setup(t, false);
+  const { opts, open, commit } = setup(t, { other: false, legacy: true });
   const settings = open().reply.settings;
   settings.groups.custom = settings.enabled = true;
   for (const r of settings.rows) r.enabled = true;
@@ -258,7 +364,7 @@ test("all profiles must be equivalent before disabling sources; cleanup requires
   p.snapshot(opts, p.json(opts.db));
 });
 test("mixed, referenced and malformed overrides, stale previews, and injection attempts fail closed", (t) => {
-  const { opts, open } = setup(t, false);
+  const { opts, open } = setup(t, { other: false, legacy: true });
   const settings = open().reply.settings;
   settings.enabled = settings.groups.custom = true;
   for (const r of settings.rows) r.enabled = true;
@@ -281,7 +387,10 @@ test("mixed, referenced and malformed overrides, stale previews, and injection a
   }
 });
 test("network failure after reload restores settings, registry, YAML and script", async (t) => {
-  const { opts, open, commit, reloads } = setup(t, false);
+  const { opts, open, commit, reloads } = setup(t, {
+    other: false,
+    legacy: true,
+  });
   const settings = open().reply.settings;
   settings.enabled = settings.groups.custom = true;
   for (const r of settings.rows) r.enabled = true;
@@ -334,8 +443,8 @@ test("watchdog handles timeout, disconnection, interrupted writes and concurrent
 });
 test("reject wrong local kernel order and disallow unqualified exits", async (t) => {
   const { open, call } = setup(t);
-  const settings = local.defaults();
-  settings.enabled = settings.groups.servers = settings.rows[0].enabled = true;
+  const settings = local.defaults([]);
+  settings.rows.find((r) => r.value === "steamserver.net").enabled = true;
   const z = open({ settings });
   await assert.rejects(p.verify(z.config, call, z.next.localOwned), /verify/);
   await assert.rejects(
@@ -351,7 +460,8 @@ test("reject wrong local kernel order and disallow unqualified exits", async (t)
 
 test("existing reject and direct boundaries survive domain and network overlap", (t) => {
   const { opts, open } = setup(t);
-  const settings = local.defaults();
+  const settings = local.defaults([]);
+  settings.groups.servers = false;
   settings.enabled = settings.groups.custom = true;
   for (const line of [
     "DOMAIN,foo.demo.test,Proxy",

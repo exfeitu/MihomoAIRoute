@@ -127,7 +127,8 @@ function init(opts, core, group, force = false, choice = {}) {
   if (groups(target).some((g) => managed.includes(g.name)))
     unbound("group_conflict");
   if (!choice.confirmed && (force || conflict(opts))) unbound("confirmation");
-  const old = fs.existsSync(opts.db) ? json(opts.db) : {};
+  const firstBinding = !fs.existsSync(opts.db);
+  const old = firstBinding ? {} : json(opts.db);
   const same = old.id === id && eq(old.groups, [label]);
   // 生成独立导入文件，不编辑 Clash Party。每次确认都生成新标记，旧脚本不会被自动认领。
   const next = {
@@ -175,8 +176,34 @@ function init(opts, core, group, force = false, choice = {}) {
       gpt: next.gpt,
     });
   }
-  if (next.localRules && (!same || !next.results))
-    next.localOwned = addedRules(proposed(target, next), target);
+  // 仅首次绑定采用内置预设。旧版未配置本地规则的用户在重新绑定时也保持原状。
+  if (firstBinding)
+    next.localRules = {
+      ...require("./local-rules").defaults(
+        require("./game-sites").available(opts, core),
+      ),
+      preset: true,
+    };
+  // 预设都是全局规则，同一绑定即使还没有检测结果也沿用原来的归属记录。
+  if (
+    next.localRules &&
+    (!same || (!next.results && !next.localRules.preset))
+  ) {
+    // 首次导入前，其他覆写也可能已经提供下载直连。仅使用同一订阅、尚未注入
+    // 本程序策略组的运行规则计算差集，避免关闭预设时移除外部规则。
+    let base = target;
+    if (firstBinding && fs.existsSync(opts.runtime)) {
+      const runtime = yaml(opts.runtime);
+      if (
+        Array.isArray(runtime?.rules) &&
+        eq(runtime.proxies, target.proxies) &&
+        groups(runtime).some((g) => g.name === label) &&
+        !groups(runtime).some((g) => managed.includes(g.name))
+      )
+        base = { ...target, rules: runtime.rules };
+    }
+    next.localOwned = addedRules(proposed(base, next), base);
+  }
   const seed = scriptFor(next);
   next.scriptHash = hash(seed.trim());
   const local = path.join(opts.home, "MihomoAIRoute.js");

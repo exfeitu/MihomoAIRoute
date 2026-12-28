@@ -127,6 +127,12 @@ partial class RouteTray {
                 }
                 return;
             }
+            if (line.IndexOf("\"type\":\"meter_alert\"", StringComparison.Ordinal) >= 0) {
+                var envelope = json.Deserialize<MeterAlertEnvelope>(line);
+                if (envelope != null && envelope.alert != null)
+                    OnWorkerMessage(sender, () => Notify(envelope.alert.title, envelope.alert.body));
+                return;
+            }
             if (line.IndexOf("\"type\":\"meter_status\"", StringComparison.Ordinal) >= 0) {
                 var ms = json.Deserialize<MeterStatus>(line);
                 if (ms != null) OnWorkerMessage(sender, () => RefreshMeterStatus(ms));

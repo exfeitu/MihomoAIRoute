@@ -491,3 +491,31 @@ test("budget prediction and threshold / burst / upload alerts", () => {
   // Disabled alerts produce none
   assert.equal(alerts.evaluate(budgets, { ...settings, alertsEnabled: false }, nowMs + 7200000).length, 0);
 });
+
+test("traffic notifications require opt-in, active collection and a fresh threshold", (t) => {
+  const { TrafficMeter } = require("../src/meter");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "airoute-alerts-"));
+  const sent = [];
+  const meter = new TrafficMeter({
+    home, party: home, legacyPath: path.join(home, "absent.sqlite"),
+    emit: (event) => { if (event.type === "meter_alert") sent.push(event.alert); },
+  });
+  t.after(() => { meter.stop(); fs.rmSync(home, {recursive:true, force:true}); });
+  const now = Date.now() / 1000;
+  meter.state = "running";
+  meter.paused = false;
+  meter.profile.quotas = [{name:"Test", used:96, total:100, updated:now}];
+  meter.emitStatus(now);
+  assert.equal(sent.length, 0);
+  meter.paused = true;
+  meter.updateSettings({alertsEnabled:true});
+  assert.equal(sent.length, 0);
+  meter.paused = false;
+  meter.alerts.recordDelta("Test app", 600 * 1024 ** 2, 222 * 1024 ** 2, now*1000);
+  meter.emitStatus(now);
+  assert.deepEqual(sent.map((a) => a.key), ["quota:Test:95", "app_burst:Test app", "upload_spike"]);
+  meter.emitStatus(now + 2);
+  meter.updateSettings({alertsEnabled:false});
+  meter.emitStatus(now + 3 * 3600);
+  assert.equal(sent.length, 3);
+});

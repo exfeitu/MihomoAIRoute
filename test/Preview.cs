@@ -630,6 +630,23 @@ class Preview : RouteTray {
         Directory.CreateDirectory(home);
         File.WriteAllText(Path.Combine(home, "icon-color.txt"), "obsolete");
         Require(IconPalette.Load(home).id == "gold", "unknown icon did not fall back to gold");
+        // 检查真实 ICO 帧、缓存和通知正文，不在 CI 注册应用或向用户发送通知。
+        var notices = new TrayNotifications(home);
+        var files = new HashSet<string>();
+        foreach (var color in IconPalette.All) {
+            string png = notices.LogoPath(color);
+            Require(files.Add(png), "notification icon cache collision");
+            using (var bitmap = new Bitmap(png))
+                Require(bitmap.Width==128 && bitmap.Height==128, "wrong logo resolution");
+            File.WriteAllText(png, "invalid");
+            Require(File.ReadAllBytes(notices.LogoPath(color)).SequenceEqual(color.NotificationPng()), "damaged logo not restored");
+            var content = TrayNotifications.Content(png, "通知 & 提醒", "<测试>");
+            var logo = (Windows.Data.Xml.Dom.XmlElement)content.GetElementsByTagName("image")[0];
+            Require(logo.GetAttribute("placement")=="appLogoOverride" &&
+                new Uri(logo.GetAttribute("src")).LocalPath==png, "wrong logo placement");
+            Require(content.GetElementsByTagName("text")[1].InnerText=="<测试>", "unescaped toast body");
+        }
+        Console.WriteLine("Notification logo, cache recovery and XML checked for " + files.Count + " colors");
         using (var app = new Preview())
         using (var sheet = new IconSheet(home, color => app.Call("ApplyIcon", color))) {
             Open(sheet);
@@ -858,6 +875,10 @@ class Preview : RouteTray {
             settings.subscriptions["备用订阅"]=new MeterSubSetting{billingMode="usage"};
             using(var d=new TrafficSettingsSheet(settings, new[]{"主订阅 120G","备用订阅"})){
                 Open(d);RenderShot(d,"traffic-settings");
+                var alerts=d.Controls.OfType<PaperButton>().Single(b=>b.Text=="流量提醒");
+                Require(!alerts.Active, "alerts must default off");
+                alerts.PerformClick();
+                Require(alerts.Active && d.Result.alertsEnabled && !settings.alertsEnabled,"notification switch draft");
                 var type=typeof(TrafficSettingsSheet);
                 var sub=(PaperSelect)type.GetField("subSelect",Flags).GetValue(d);
                 var mode=(PaperSelect)type.GetField("modeSelect",Flags).GetValue(d);

@@ -63,6 +63,24 @@ test(
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "route-exits-"));
     const servers = await Promise.all(["A", "B", "port", "api"].map(endpoint));
     const [a, b, listener, api] = servers;
+    // 只把下载样例解析到本机。订阅对照组应走 B，误直连则会命中本地回显服务。
+    const cdn = await endpoint("download");
+    t.after(() => cdn.stop());
+    const downloads = [
+      "steamcontent.com",
+      "cache.steamcontent.com",
+      "steampipe.akamaized.net",
+    ];
+    const domestic = ["game.invalid", "files.cdn-game.invalid"];
+    const inherited = [
+      "chat.steamcommunity.com",
+      "foreign-game.invalid",
+      "steamcommunity.com",
+      "store.steampowered.com",
+      "other.akamaized.net",
+      "sub.steampipe.akamaized.net",
+      "notsteamcontent.com",
+    ];
     listener.stop();
     api.stop();
     const base = {
@@ -79,7 +97,15 @@ test(
         port: s.port,
       })),
       "proxy-groups": [{ name: "Test", type: "select", proxies: ["REJECT"] }],
-      rules: ["MATCH,REJECT"],
+      hosts: Object.fromEntries(
+        [...downloads, ...domestic, ...inherited].map((name) => [name, host]),
+      ),
+      rules: [
+        ...[...downloads, ...domestic, ...inherited].map(
+          (name) => "DOMAIN," + name + ",JP-2",
+        ),
+        "MATCH,REJECT",
+      ],
     };
     const rows = inventory(base);
     const state = merge(
@@ -100,15 +126,18 @@ test(
       proxies: ["JP-2"],
     });
     const local = require("../src/local-rules");
+    require("./game-sites.cjs")(home);
     state.localRules = local.defaults();
     state.localRules.enabled = state.localRules.groups.custom = true;
-    state.localRules.rows = [
-      "DOMAIN-SUFFIX,steamserver.net,Local",
-      "DOMAIN-SUFFIX,cm.steampowered.com,Local",
-      "IP-CIDR,192.0.2.0/24,Local,no-resolve",
-      "DOMAIN-KEYWORD,chatgpt,Local",
-      "PROCESS-NAME,UnusedExample.exe,Local",
-    ].map((line) => ({ ...local.parse(line, "test", "*"), enabled: true }));
+    state.localRules.rows.push(
+      ...[
+        "DOMAIN-SUFFIX,steamserver.net,Local",
+        "DOMAIN-SUFFIX,cm.steampowered.com,Local",
+        "IP-CIDR,192.0.2.0/24,Local,no-resolve",
+        "DOMAIN-KEYWORD,chatgpt,Local",
+        "PROCESS-NAME,UnusedExample.exe,Local",
+      ].map((line) => ({ ...local.parse(line, "test", "*"), enabled: true })),
+    );
     const cfg = proposed(base, state);
     const owned = require("../src/plan").addedRules(cfg, base);
     // 用本次测试进程代替 Antigravity 访问一个共享接口。其他主机保留原进程条件。
@@ -156,7 +185,9 @@ test(
       shared,
     ];
     async function verify(label) {
-      for (let n = 0; n < 12; n++) {
+      // 初次加载分类库需要额外时间，单独为启动留出等待时间。
+      const attempts = label === "A" ? 50 : 12;
+      for (let n = 0; n < attempts; n++) {
         if (child.exitCode !== null) assert.fail(log);
         const result = await Promise.all(
           targets.map((d) => request(listener.port, d).catch(() => null)),
@@ -180,6 +211,21 @@ test(
     };
     const check = () => require("../src/party").verify(cfg, call, owned);
     assert.equal((await check())[managed[0]].now, "JP-1");
+    for (const name of [...downloads, ...domestic])
+      assert.equal(
+        await request(listener.port, name + ":" + cdn.port),
+        "download",
+        name,
+      );
+    for (const name of inherited)
+      assert.equal(
+        await request(listener.port, name + ":" + cdn.port),
+        "B",
+        name,
+      );
+    console.log(
+      "Steam downloads and domestic game hosts -> DIRECT, community/store/foreign games -> subscription",
+    );
     for (const name of [
       "cdn.steamserver.net",
       "cm.steampowered.com",
@@ -190,11 +236,9 @@ test(
     for (const domain of [
       "198.51.100.4",
       "games.invalid",
-      "store.steampowered.com",
       "www.google.com",
       "accounts.google.com",
       "cloudcode-pa.googleapis.com",
-      "steamcommunity.com",
       "claude.ai",
     ]) {
       const result = await request(listener.port, domain).catch(() => null);

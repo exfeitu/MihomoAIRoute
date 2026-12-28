@@ -32,6 +32,19 @@ partial class RouteTray : Form {
     readonly ControlPipe control = new ControlPipe();
     readonly object stdinLock = new object();
     readonly NotifyIcon icon = new NotifyIcon();
+    readonly TrayNotifications notices = new TrayNotifications(Home);
+    string noticeTip;
+    DateTime noticeTipUntil;
+
+    void Notify(string title, string body) {
+        if (exitRequested || IsDisposed || String.IsNullOrWhiteSpace(title)) return;
+        if (notices.Show(activePalette, title, body ?? "")) return;
+        // 通知服务不可用时保留托盘提示，不改用系统感叹号或强制弹窗。
+        noticeTip = ProductInfo.DisplayName + "\n" + title;
+        if (noticeTip.Length > 63) noticeTip = noticeTip.Substring(0, 63);
+        noticeTipUntil = DateTime.UtcNow.AddSeconds(30);
+        icon.Text = noticeTip;
+    }
     Icon windowIcon, headerIcon;
     readonly ToolTip hint = new ToolTip();
     readonly RouteGrid table, history;
@@ -172,8 +185,9 @@ partial class RouteTray : Form {
                     loginStartup.ApplyFirstRunDefault(Home);
                 } catch (Exception ex) {
                     if (!LoginStartup.IsAccessError(ex)) throw;
-                    icon.ShowBalloonTip(5000, Text, "未能设置登录自启，可在「监测设置」中重试。", ToolTipIcon.Warning);
+                    Notify("未能设置登录自启", "可在「监测设置」中重试。");
                 }
+                notices.Refresh(activePalette);
                 StartEngine();
                 control.Listen(HandleCommand);
             }));
@@ -245,6 +259,7 @@ partial class RouteTray : Form {
         headerIcon = color.CreateIcon(Ui.Size(26, 26));
         Icon = windowIcon;
         icon.Icon = color.CreateIcon(SystemInformation.SmallIconSize);
+        if (icon.Visible) notices.Refresh(color);
         Invalidate();
         if (oldTray != null) oldTray.Dispose();
         if (oldHeader != null) oldHeader.Dispose();
@@ -405,11 +420,10 @@ partial class RouteTray : Form {
             };
             using (var command = Process.Start(info)) {
                 string error = await command.StandardError.ReadToEndAsync();
-                if (!exitRequested && !IsDisposed && error.Trim().Length > 0)
-                    icon.ShowBalloonTip(5000, Text, error.Trim(), ToolTipIcon.Warning);
+                if (error.Trim().Length > 0) Notify("应用重启失败", error.Trim());
             }
         } catch (Exception ex) {
-            if (!exitRequested && !IsDisposed) icon.ShowBalloonTip(5000, Text, ex.Message, ToolTipIcon.Warning);
+            Notify("应用重启失败", ex.Message);
         } finally {
             if (!exitRequested && !IsDisposed) trayRestart.Enabled = true;
         }
@@ -519,7 +533,7 @@ partial class RouteTray : Form {
         // NotifyIcon.Text strictly limited to 63 chars on .NET 4.8
         string tip = ProductInfo.DisplayName + "\n↓" + Theme.FormatSpeed(ms.downSpeed) + " ↑" + Theme.FormatSpeed(ms.upSpeed) + "\n今日 " + Theme.FormatBytes(todayTot);
         if (tip.Length > 63) tip = tip.Substring(0, 63);
-        icon.Text = tip;
+        icon.Text = DateTime.UtcNow < noticeTipUntil ? noticeTip : tip;
 
         if (activePage == 2) trafficPanel.UpdateLiveSpeed(ms.downSpeed, ms.upSpeed);
     }

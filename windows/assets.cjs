@@ -5,7 +5,15 @@ const { Resvg } = require("@resvg/resvg-js");
 const source = "node_modules/flag-icons/flags/4x3";
 const out = "build/flags";
 fs.mkdirSync(out, { recursive: true });
-const resources = ["/resource:node_modules/flag-icons/LICENSE,flags.LICENSE"];
+// 主程序和界面测试共用系统的通知 API 引用。更新器无需这些引用。
+const metadata = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WinMetadata");
+const resources = [
+  "/resource:node_modules/flag-icons/LICENSE,flags.LICENSE",
+  "/reference:System.Runtime.dll,System.Runtime.WindowsRuntime.dll",
+  ...["UI", "Foundation", "Data"].map(
+    (part) => '/reference:"' + path.join(metadata, "Windows." + part + ".winmd") + '"',
+  ),
+];
 for (const file of fs.readdirSync(source).sort()) {
   if (!/^[a-z]{2}\.svg$/.test(file) || file === "xx.svg") continue;
   const code = file.slice(0, 2).toUpperCase();

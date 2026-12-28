@@ -1,8 +1,10 @@
 const fs = require("node:fs"),
   path = require("node:path"),
   Y = require("yaml");
+const games = require("./game-sites");
 const {
   active,
+  compiledLine,
   clean,
   defaults,
   digest,
@@ -15,10 +17,12 @@ const {
 const { proposed, addedRules, groups, managed, inventory } = require("./plan");
 const read = (f) => fs.readFileSync(f, "utf8");
 const yaml = (f) => Y.parse(read(f), { merge: true, logLevel: "silent" });
-const steam = (r) =>
-  ["steamcommunity", "cm.steampowered.com", "steamserver.net"].includes(
-    r.value.toLowerCase(),
-  );
+const steamDomains = new Set(
+  defaults()
+    .rows.filter((r) => r.kind.startsWith("DOMAIN"))
+    .map((r) => r.value),
+);
+const steam = (r) => steamDomains.has(r.value.toLowerCase());
 const sourcePath = (root, id, ext) => {
   if (!/^[\w-]+$/.test(id)) throw Error("localFormat");
   return path.join(root, id + "." + ext);
@@ -33,6 +37,7 @@ function inspect(opts, snap, state, live) {
     opts.overrides,
     opts.profiles,
     opts.runtime,
+    path.join(opts.party, "work", "geosite.dat"),
     opts.db,
     snap.script,
   ]);
@@ -121,7 +126,7 @@ function inspect(opts, snap, state, live) {
           isSteam &&
           (steam(r) ||
             r.kind === "IP-CIDR" ||
-            (r.kind === "GEOSITE" && r.value === "category-games@cn"));
+            (r.kind === "GEOSITE" && games.categories.includes(r.value)));
         if (item.orphan && !steamRule) continue;
         const row = parse(
           lineOf(r),
@@ -148,14 +153,31 @@ function inspect(opts, snap, state, live) {
     }
   }
   suggestions.sort((a, b) => a.index - b.index);
-  const rows = [],
-    seen = new Set();
-  for (const r of [...suggestions, ...defaults().rows]) {
-    const k = r.scope + " " + key(lineOf(r));
-    if (seen.has(k)) continue;
-    seen.add(k);
-    const { index, ...row } = r;
-    rows.push(row);
+  const available = games.available(opts, state.core);
+  const preset = defaults(available);
+  const missing = games.categories.filter((name) => !available.includes(name));
+  if (missing.length)
+    diagnostics.push(
+      "国内游戏 · 本机缺少可用分类 " +
+        missing.join("、") +
+        "，可更新 geosite.dat 后恢复默认。",
+    );
+  // 新预设与已生效的预设分别合并建议。分类库变化不能偷偷改变当前开关。
+  function withSuggestions(settings) {
+    const rows = [],
+      seen = new Set();
+    for (const r of [
+      ...settings.rows.filter((r) => r.enabled),
+      ...suggestions,
+      ...settings.rows.filter((r) => !r.enabled),
+    ]) {
+      const k = r.scope + " " + key(lineOf(r));
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const { index, ...row } = r;
+      rows.push(row);
+    }
+    return { ...settings, rows: rows.slice(0, 400) };
   }
   const fingerprint = (exclude = []) =>
     digest(
@@ -186,13 +208,26 @@ function inspect(opts, snap, state, live) {
     },
     targets,
     diagnostics,
-    baseline: { ...defaults(), rows: rows.slice(0, 400) },
+    available,
+    baseline: withSuggestions(preset),
+    saved: state.localRules?.preset
+      ? withSuggestions(state.localRules)
+      : state.localRules,
     profiles: profiles.items,
   };
 }
 function preview(opts, snap, state, live, request = {}) {
   const scan = inspect(opts, snap, state, live);
-  const settings = clean(request.settings || state.localRules || scan.baseline);
+  // 首次保存前仍显示外部覆写建议。旧版无草稿时保持关闭，用户可选「恢复默认」。
+  const settings = clean(
+    request.settings ||
+      scan.saved || {
+        ...scan.baseline,
+        enabled: false,
+        groups: { ...scan.baseline.groups, servers: false, games: false },
+        rows: scan.baseline.rows.map((r) => ({ ...r, enabled: false })),
+      },
+  );
   // 打开编辑器只读取草稿。策略组被删或数据文件缺失时仍能进入并修正。
   const editor = {
     settings,
@@ -246,9 +281,8 @@ function preview(opts, snap, state, live, request = {}) {
     if (r.kind === "IP-CIDR" && !r.noResolve)
       warnings.add("网段规则可能触发 DNS 查询。");
     if (r.kind === "GEOSITE") {
-      if (!fs.existsSync(path.join(opts.party, "work", "geosite.dat")))
-        throw Error("localGeo");
-      warnings.add("国内游戏包含其他平台，范围大于 Steam。");
+      if (!scan.available.includes(r.value)) throw Error("localGeo");
+      warnings.add("国内游戏按本机 geosite.dat 的可用分类匹配。");
     }
     if (r.kind === "PROCESS-NAME" || r.kind === "DOMAIN-KEYWORD")
       warnings.add("进程与关键词匹配范围较广，AI 专用规则优先。");
@@ -281,12 +315,15 @@ function preview(opts, snap, state, live, request = {}) {
       : "#" +
         (i + 1) +
         " " +
-        list[i].split(",")[list[i].startsWith("MATCH,") ? 1 : 2]?.trim();
+        (list[i].startsWith("AND,")
+          ? list[i].split(",").at(-1)
+          : list[i].split(",")[list[i].startsWith("MATCH,") ? 1 : 2]
+        )?.trim();
   const seen = new Set();
   const report = settings.rows.map((r, i) => {
     const old = hit(current, r),
       future = hit(cfg.rules, r),
-      line = lineOf(r),
+      line = compiledLine(r),
       identity = key(line);
     const actual = live.findIndex((x) => kernelMatch(x, line));
     const inUse =
@@ -295,9 +332,12 @@ function preview(opts, snap, state, live, request = {}) {
     if (actual >= 0) reasons.push("内核 #" + (actual + 1));
     if (!inUse) reasons.push("不注入");
     else {
-      if (seen.has(identity) || base.rules.some((x) => key(x) === identity))
+      if (
+        seen.has(identity) ||
+        base.rules.some((x) => key(x) === identity || key(x) === key(lineOf(r)))
+      )
         reasons.push("已有同条，去重");
-      if (!cfg.rules.some((x) => key(x) === identity))
+      else if (!cfg.rules.some((x) => key(x) === identity))
         reasons.push("保留原直连或拒绝边界，未注入");
       if (future >= 0 && key(cfg.rules[future]) !== identity)
         reasons.push("样例受前序规则遮挡");

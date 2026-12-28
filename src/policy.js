@@ -159,14 +159,18 @@ function main(config, tested = [], inspect = false, scoped = true, local = []) {
       const target = item.line.split(",")[2];
       if (target !== "DIRECT" && !groupNames.has(target)) continue;
       const key = normalize(item.line);
-      if (existing.has(key)) continue;
+      if (
+        existing.has(key) ||
+        (item.compiled && existing.has(normalize(item.compiled)))
+      )
+        continue;
       const parts = key.split(",");
       if (
         boundaries.some((rule) => rule[2] !== target && overlaps(parts, rule))
       )
         continue;
       existing.add(key);
-      injected.push(item.line);
+      injected.push(item.compiled || item.line);
     }
   }
   if (!matches.length) {

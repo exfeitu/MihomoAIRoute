@@ -105,7 +105,9 @@ class TrafficMeter {
       await this.counter.sample(snap, this.profile.name, nowSec, {
         nodeAliases: this.profile.nodeAliases,
         resolvePorts: this.resolvePorts,
-        onDelta: (app, dd, du, ms) => this.alerts.recordDelta(app, dd, du, ms),
+        onDelta: this.settings.alertsEnabled
+          ? (app, dd, du, ms) => this.alerts.recordDelta(app, dd, du, ms)
+          : null,
       });
       if (
         this.prevOkSec > 0 &&
@@ -185,6 +187,11 @@ class TrafficMeter {
       nowSec * 1000,
     );
     const activeBudget = budgets.find((b) => b.active) || null;
+    // 只在采集中评估已开启的提醒，沿用 AlertEngine 的阈值和冷却时间。
+    if (this.settings.alertsEnabled && !this.paused && this.state === "running") {
+      for (const alert of this.alerts.evaluate(budgets, this.settings, nowSec * 1000))
+        this.emit({ type: "meter_alert", alert });
+    }
 
     this.emit({
       type: "meter_status",
@@ -245,10 +252,12 @@ class TrafficMeter {
   }
 
   updateSettings(newSettings) {
+    const wasEnabled = this.settings.alertsEnabled;
     this.settings = saveSettings(this.settingsPath, {
       ...this.settings,
       ...newSettings,
     });
+    if (wasEnabled && !this.settings.alertsEnabled) this.alerts = new AlertEngine();
     try {
       pruneDb(this.db, this.settings.retentionDays);
     } catch {}

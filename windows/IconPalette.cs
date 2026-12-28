@@ -41,10 +41,29 @@ internal sealed class IconPalette {
         }
     }
 
+    string ResourceName { get { return this == All[0] ? "tray.ico" : "icons/" + id + ".ico"; } }
+
+    // Windows 通知只接受图片路径。复用构建时已放进 ICO 的透明 PNG 帧，避免二次缩放。
+    internal byte[] NotificationPng() {
+        using (var stream = typeof(IconPalette).Assembly.GetManifestResourceStream(ResourceName))
+        using (var reader = new BinaryReader(stream)) {
+            stream.Position = 4;
+            int count = reader.ReadUInt16();
+            for (int i = 0; i < count; i++) {
+                stream.Position = 6 + 16 * i;
+                if (reader.ReadByte() != 128 || reader.ReadByte() != 128) continue;
+                stream.Position += 6;
+                int length = reader.ReadInt32();
+                stream.Position = reader.ReadUInt32();
+                return reader.ReadBytes(length);
+            }
+            throw new InvalidDataException("缺少 128 像素通知图标。");
+        }
+    }
+
     // 每处按实际设备像素取对应的 ICO 帧，由使用方在替换或关闭时释放。
     internal Icon CreateIcon(Size size) {
-        string name = this == All[0] ? "tray.ico" : "icons/" + id + ".ico";
-        using (var stream = typeof(IconPalette).Assembly.GetManifestResourceStream(name))
+        using (var stream = typeof(IconPalette).Assembly.GetManifestResourceStream(ResourceName))
             return new Icon(stream, size);
     }
 }

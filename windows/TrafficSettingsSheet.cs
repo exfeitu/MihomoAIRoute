@@ -85,6 +85,12 @@ internal sealed class TrafficSettingsSheet : Sheet {
             UpdateMode();
         }
 
+        var alerts = new PaperButton(this, "流量提醒", "toggle", "", null);
+        alerts.Place(inset, 360, 192, 38);
+        alerts.AccessibleRole = AccessibleRole.CheckButton;
+        alerts.Active = working.alertsEnabled;
+        alerts.Click += (s,e) => alerts.Active = working.alertsEnabled = !working.alertsEnabled;
+
         confirm.DialogResult = DialogResult.None;
         confirm.Click += (s, e) => SaveAndClose();
     }
