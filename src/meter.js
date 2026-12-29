@@ -46,7 +46,7 @@ class TrafficMeter {
     this.alerts = new AlertEngine();
     this.paused = process.env.AIROUTE_RESTORE_METER_PAUSE === "1";
     this.stopped = false;
-    this.state = "waiting";
+    this.state = this.paused ? "paused" : "waiting";
     this.pipe = null;
     this.spanMs = 0;
     this.prevOkSec = 0;
@@ -254,6 +254,7 @@ class TrafficMeter {
     this.counter.reset();
     this.state = "waiting";
     if (this.timer) this.scheduleNext(50);
+    this.emitStatus();
   }
 
   // 报表和 CSV 都先把最新增量写入数据库，不能像首页那样再加一遍内存中的数据。

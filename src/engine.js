@@ -1,4 +1,4 @@
-// Node 后台入口。第一次阅读建议先看文件底部的 cli，再回到 run 和 tick。
+// Rust 内嵌的策略入口，同时可在 Node 下做回归测试。阅读时从 cli 开始。
 const fs = require("node:fs"),
   path = require("node:path");
 const readline = require("node:readline");
@@ -589,4 +589,4 @@ if (require.main === module)
     console.log(JSON.stringify({ message: errors[e.message] || "初始化失败" }));
     process.exitCode = 1;
   });
-module.exports = { run, view };
+module.exports = { run, view, cli };

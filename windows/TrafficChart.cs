@@ -25,6 +25,13 @@ internal sealed partial class TrafficChart : Control {
         AccessibleName = "流量趋势，滚轮缩放时间范围，横滑或按住左键拖动，双击回到今天";
     }
 
+    internal void ClearBins() {
+        EndPan();
+        ClearHover();
+        pendingShift = 0;
+        bins = new MeterTrendBin[0];
+    }
+
     internal void SetBins(MeterTrendBin[] data, int interval = 3600) {
         bool hovering = hoverIndex >= 0 && Visible && IsHandleCreated && !dragging && !wheelEnd.Enabled;
         ClearHover();

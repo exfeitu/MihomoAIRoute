@@ -10,6 +10,8 @@ const {
 } = require("./plan");
 
 async function probe(call, port, host, selected) {
+  if (globalThis.routeNative)
+    return routeNative.verifyExit(call, port, host, selected, group);
   const socket = net.connect(port, "127.0.0.1");
   let secure;
   const abort = new AbortController();
@@ -97,6 +99,7 @@ async function supervise(opts, folder, alive, restore, timeout = 50000) {
   }
 }
 function arm(opts, folder) {
+  if (globalThis.routeNative) return routeNative.guard(folder);
   return new Promise((resolve, reject) => {
     const child = fork(process.argv[1], ["local-guard", folder], {
       detached: true,

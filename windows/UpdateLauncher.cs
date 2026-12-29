@@ -5,6 +5,7 @@ using System.Windows.Forms;
 
 internal static class UpdateLauncher {
     static Process active;
+    internal static bool Active { get { return active != null && !active.HasExited; } }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr handle);
 

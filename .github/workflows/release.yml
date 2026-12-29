@@ -63,8 +63,12 @@ jobs:
           if (!(Test-Path -LiteralPath $core -PathType Leaf)) { throw 'Test core required' }
           "ROUTE_TEST_CORE=$core" >> $env:GITHUB_ENV
       - run: npm test
-      - run: npm run test:ui
+      - run: npm run test:ui:legacy
       - run: npm run build
+      - run: npm run test:ui
+      - run: cargo test --locked --manifest-path native/Cargo.toml --bin route-host
+      - run: node --no-warnings test/native.cjs
+      - run: node --no-warnings test/native-binding.cjs
       - run: powershell.exe -NoProfile -File test/CLI.ps1
       - run: powershell.exe -NoProfile -File test/Update.ps1
 

@@ -2,9 +2,12 @@ node_modules/
 dist/
 data/
 build/ui/
+native/target/
+build/native/
 build/notifications-*/
 build/release-*/
 build/flags/
+build/flags.rs
 build/icons/
 build/assets.rsp
 build/regions.json

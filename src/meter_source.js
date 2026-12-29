@@ -113,6 +113,7 @@ function findMihomoPipe() {
 }
 
 function fetchConnections(pipePath) {
+  if (globalThis.routeNative) return routeNative.request(pipePath, "/connections");
   return new Promise((resolve, reject) => {
     const req = http.request(
       {

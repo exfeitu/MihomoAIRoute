@@ -4,7 +4,9 @@ $folder = Join-Path (Resolve-Path 'build/ui') ('cli-' + [Guid]::NewGuid().ToStri
 $cli = Join-Path $folder 'airoute.exe'
 if (Get-Process -Name MihomoAIRoute -ErrorAction SilentlyContinue) {throw 'Close the live instance before running the CLI lifecycle test.'}
 [void](New-Item -Path "$folder\data" -ItemType Directory -Force)
-Copy-Item -LiteralPath 'dist\MihomoAIRoute.exe','dist\airoute.exe','dist\node.exe' -Destination $folder
+Copy-Item -LiteralPath 'dist\MihomoAIRoute.exe','dist\airoute.exe' -Destination $folder
+# Only the crash fixture executes an external script. Native parity uses the packaged executable.
+Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination "$folder\node.exe"
 '{}' | Set-Content "$folder\data\state.json" -Encoding ascii
 @'
 const fs = require('fs');

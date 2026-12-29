@@ -50,7 +50,8 @@ internal sealed partial class TrafficPanel {
     }
 
     void RenderBudgets(MeterBudget[] budgets) {
-        int scroll = -budgetBox.AutoScrollPosition.Y;
+        int scroll = Math.Max(savedBudgetScroll, -budgetBox.AutoScrollPosition.Y);
+        savedBudgetScroll = 0;
         budgetBox.SuspendLayout();
         budgetBox.AutoScrollPosition = Point.Empty;
         while (budgetBox.Controls.Count > 0) budgetBox.Controls[0].Dispose();

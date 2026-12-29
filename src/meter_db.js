@@ -334,12 +334,20 @@ function queryReport(db, params = {}) {
     where.push("sub = ?");
     args.push(sub);
   }
-  const rows = db
-    .prepare(
-      `SELECT day, slot, sub, grp, kind, app, host, node, mult, d, u
-       FROM usage WHERE ${where.join(" AND ")}`,
-    )
-    .all(...args);
+  // 列名只来自 VALID_DIMS。未命中筛选的行仍计入总量和趋势，用 NULL 跳过排名。
+  // usage 的维度列均为 NOT NULL，空字符串则保留为“未知”项。
+  const matches = [];
+  const values = [];
+  for (const [key, value] of Object.entries(filters)) {
+    if (!VALID_DIMS.has(key) || typeof value !== "string" || !value) continue;
+    matches.push(key + " = ?");
+    values.push(value);
+  }
+  const rankKey = matches.length ? `CASE WHEN ${matches.join(" AND ")} THEN ${dim} END` : dim;
+  const stmt = db.prepare(
+    `SELECT day, slot, kind, d, u, mult, ${rankKey} FROM usage WHERE ${where.join(" AND ")}`,
+  );
+  stmt.setReturnArrays(true);
 
   const summary = {
     proxyD: 0,
@@ -349,24 +357,6 @@ function queryReport(db, params = {}) {
     directTotal: 0,
     unassignedTotal: 0,
   };
-  const proxyRows = [];
-  for (const r of rows) {
-    const d = Number(r.d) || 0;
-    const u = Number(r.u) || 0;
-    const tot = d + u;
-    if (r.kind === "direct") {
-      summary.directTotal += tot;
-    } else if (r.kind === "proxy") {
-      summary.proxyD += d;
-      summary.proxyU += u;
-      summary.proxyTotal += tot;
-      summary.billTotal += Math.round(tot * (Number(r.mult) || 1));
-      proxyRows.push(r);
-    } else {
-      summary.unassignedTotal += tot;
-    }
-  }
-
   // Keep the number of columns readable, including for multi-year retention.
   const span = toSec - fromSec;
   const step = [300, 900, 1800, 3600, 10800].find(size => span <= size * 32)
@@ -397,36 +387,43 @@ function queryReport(db, params = {}) {
   }
 
   const detail = params.withTrendDetail && step > 300 ? new Map() : null;
-  for (const r of proxyRows) {
-    if (detail) {
-      let slot = detail.get(r.slot);
-      if (!slot) {
-        slot = { ts: r.slot, d: 0, u: 0 };
-        detail.set(r.slot, slot);
-      }
-      slot.d += Number(r.d) || 0;
-      slot.u += Number(r.u) || 0;
-    }
-    const key = step >= 86400 ? r.day : fromSec + Math.floor((r.slot - fromSec) / step) * step;
-    const b = binMap.get(key);
-    if (b) {
-      b.d += Number(r.d) || 0;
-      b.u += Number(r.u) || 0;
-    }
-  }
-
-  // Apply dimension filters for ranking table
-  const filterEntries = Object.entries(filters).filter(
-    ([k, v]) => VALID_DIMS.has(k) && typeof v === "string" && v.length > 0,
-  );
-  const filtered = proxyRows.filter((r) =>
-    filterEntries.every(([k, v]) => (r[k] || "") === v),
-  );
-
   const agg = new Map();
   let filteredTotal = 0;
-  for (const r of filtered) {
-    const rawKey = r[dim] || "";
+
+  // 直接消费 SQLite 游标，不在后台保留整段明细和多份筛选数组。
+  // 总计和趋势只看时间和订阅，排行榜才应用下钻条件。倍率仍逐条取整。
+  for (const [day, ts, kind, down, up, multiplier, rawKey] of stmt.iterate(...values, ...args)) {
+    const d = Number(down) || 0;
+    const u = Number(up) || 0;
+    const tot = d + u;
+    if (kind !== "proxy") {
+      if (kind === "direct") summary.directTotal += tot;
+      else summary.unassignedTotal += tot;
+      continue;
+    }
+    const mult = Number(multiplier) || 1;
+    const bill = Math.round(tot * mult);
+    summary.proxyD += d;
+    summary.proxyU += u;
+    summary.proxyTotal += tot;
+    summary.billTotal += bill;
+    if (detail) {
+      let slot = detail.get(ts);
+      if (!slot) {
+        slot = { ts, d: 0, u: 0 };
+        detail.set(ts, slot);
+      }
+      slot.d += d;
+      slot.u += u;
+    }
+    const key = step >= 86400 ? day : fromSec + Math.floor((ts - fromSec) / step) * step;
+    const b = binMap.get(key);
+    if (b) {
+      b.d += d;
+      b.u += u;
+    }
+
+    if (rawKey === null) continue;
     const name =
       rawKey ||
       (dim === "app"
@@ -440,17 +437,14 @@ function queryReport(db, params = {}) {
               : "未知节点");
     let item = agg.get(name);
     if (!item) {
-      item = { name, raw: rawKey, d: 0, u: 0, total: 0, bill: 0, mults: new Set() };
+      item = { name, raw: rawKey, d: 0, u: 0, total: 0, bill: 0, mult };
       agg.set(name, item);
     }
-    const d = Number(r.d) || 0;
-    const u = Number(r.u) || 0;
-    const tot = d + u;
     item.d += d;
     item.u += u;
     item.total += tot;
-    item.bill += Math.round(tot * (Number(r.mult) || 1));
-    item.mults.add(Number(r.mult) || 1);
+    item.bill += bill;
+    if (item.mult !== mult) item.mult = 0;
     filteredTotal += tot;
   }
 
@@ -462,7 +456,7 @@ function queryReport(db, params = {}) {
       u: x.u,
       total: x.total,
       bill: x.bill,
-      mult: x.mults.size === 1 ? [...x.mults][0] : 0,
+      mult: x.mult,
       share: filteredTotal > 0 ? x.total / filteredTotal : 0,
     }))
     .sort((a, b) => {

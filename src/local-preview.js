@@ -185,7 +185,7 @@ function inspect(opts, snap, state, live) {
         [...watch]
           .filter((f) => !exclude.includes(f))
           .map((f) =>
-            fs.existsSync(f) ? digest(fs.readFileSync(f)) : "missing",
+            fs.existsSync(f) ? (fs.fileDigest ? fs.fileDigest(f) : digest(fs.readFileSync(f))) : "missing",
           ),
       ),
     );

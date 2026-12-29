@@ -45,6 +45,8 @@ function isolatedConfig(lines) {
 // Keep only the target host and the test tag. Never forward core output.
 async function isolated(opts, rows, action) {
   if (!rows.length) return [];
+  if (globalThis.routeNative)
+    return routeNative.scan(opts, rows, action, isolatedConfig, endpoints, classify);
   const used = new Set(),
     lines = [];
   for (const [i, r] of rows.entries())

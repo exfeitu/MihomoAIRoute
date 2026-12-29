@@ -24,7 +24,9 @@ internal static class Airoute {
             try {
                 if (p.SessionId != Session || p.HasExited) continue;
                 if (String.Equals(p.MainModule.FileName, Exe, StringComparison.OrdinalIgnoreCase)) return p;
+#if !SANDBOX
                 throw new IOException("当前会话有其他目录的实例，请在对应安装目录运行命令");
+#endif
             } catch (InvalidOperationException) { }
         }
         return null;
@@ -100,7 +102,13 @@ internal static class Airoute {
         }
     }
 
+    [STAThread]
     static int Main(string[] args) {
+        if (args.Length == 1 && (args[0] == "--panel" || args[0] == "--prepare")) {
+            System.Windows.Forms.Application.EnableVisualStyles();
+            System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
+            return args[0] == "--panel" ? RouteTray.RunPanel() : RouteTray.Prepare();
+        }
         Console.OutputEncoding = new UTF8Encoding(false);
         bool json = args.Contains("--json");
         var words = args.Where(s => s != "--json").ToArray();

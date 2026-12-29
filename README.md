@@ -120,7 +120,7 @@ if ($LASTEXITCODE -eq 0) { .\airoute.exe start }
 
 ## 流量统计与预算提醒
 
-在「流量统计 → 预算设置」可开启「流量提醒」，默认关闭。开启后，Windows 通知可能显示订阅名称、应用名称和用量。暂停采集时不发送流量提醒。额度达到 80%、90%、95%，或短时间内单个应用用量、上传量异常时，按阈值和冷却时间提醒。
+在「流量统计 → 预算」可开启「流量提醒」，默认关闭。开启后，Windows 通知可能显示订阅名称、应用名称和用量。暂停采集时不发送流量提醒。额度达到 80%、90%、95%，或短时间内单个应用用量、上传量异常时，按阈值和冷却时间提醒。
 
 登录自启失败、重启失败及流量提醒统一以 Clash AI Route 的名义发送。新提醒使用当前双轨猫配色，图像来自托盘图标的 128 像素帧，保存在本机 `data/notification-icons/`。首次发送时仅为当前 Windows 用户登记通知名称和图标，通知是否弹出遵循系统设置。
 
@@ -140,14 +140,14 @@ if ($LASTEXITCODE -eq 0) { .\airoute.exe start }
 ### 订阅预算与预测
 
 - 自动从 Clash Party 订阅缓存读取各订阅已用流量、总额度和到期时间。
-- 在 **预算设置** 里为每个订阅选择计费方式。总额度（GiB）留空时使用服务商数据。自动识别仅在读到重置倒计时时按月计算，其他订阅等你选择。已有的手动重置日会保留。
+- 在 **预算** 里为每个订阅选择计费方式。总额度（GiB）留空时使用服务商数据。自动识别仅在读到重置倒计时时按月计算，其他订阅等你选择。已有的手动重置日会保留。
 - **按月重置** 可指定每月 1–31 日，短月按月底计算。留空时按订阅缓存更新时间和“距离下次重置剩余”推算下次重置。每日可用量按剩余额度和剩余天数计算，若先到期则以到期日为限。手动重置时使用本期日均用量，否则使用近期本机记录。跨期旧数据等待订阅更新。
 - **按量计费** 直接显示流量包余额，不按月分摊。近期日均用量取过去 7 个已结束的本地日期中有监测记录的天数，包含有监测但未使用该订阅的日期，按节点倍率累计。少于 2 天、没有用量或缺少总额度时不预测耗尽日期。
 - 预计用尽日期仅在未来一年内、且早于适用的重置或到期时间时展示。订阅余额可能随缓存更新滞后，本机估算不包含其他设备的消耗。
 
 ### 统计口径、迁移与已知限制
 
-- **采样间隔**可在「流量统计 → 预算设置」调整，保存即生效。默认自适应，前台查看流量页时约每 0.5 秒采样，后台通常每秒一次。后台上下行合计持续 30 秒不超过 4 KiB/s 后改为每 3 秒，连续 60 秒没有流量后改为每 5 秒。检测到速率超过阈值后恢复每秒一次。也可固定为 0.5 至 5 秒，每 0.5 秒一档。固定间隔不随页面切换而改变。
+- **采样间隔**可在「流量统计 → 预算」调整，保存即生效。默认自适应，前台查看流量页时约每 0.5 秒采样，后台通常每秒一次。后台上下行合计持续 30 秒不超过 4 KiB/s 后改为每 3 秒，连续 60 秒没有流量后改为每 5 秒。检测到速率超过阈值后恢复每秒一次。也可固定为 0.5 至 5 秒，每 0.5 秒一档。固定间隔不随页面切换而改变。
 - **增量统计与核对**通过本机管道读取 `/connections`，按连接字节增量累计，每隔至少 8 秒在采样后批量写入本机 SQLite（`<安装目录>\data\meter.sqlite`，WAL 模式，默认保留 90 天，可自定义）。查报表、导出、暂停和退出时也会写入。间隔越长，越多短连接可能在两次采样间结束，无法确定归属的总计数差额记为 **未归属**。
 - **直连与代理分离**：`DIRECT` / `COMPATIBLE` 流量单独计入直连总量，不计入代理消耗与订阅预算。
 - **进程补充识别**：当 Mihomo 未返回进程路径时，程序通过 Windows 原生 TCP/UDP 连接表（`GetExtendedTcpTable` / `GetExtendedUdpTable`）与进程查询补充识别 Antigravity、Codex、ChatGPT、Chrome/Edge/Firefox、Steam、VS Code 等应用；仍无法识别的代理连接标记为“未知应用”。
@@ -182,7 +182,7 @@ if ($LASTEXITCODE -eq 0) { .\airoute.exe start }
 
 ## 边界与隐私
 
-当前面向 Windows x64、.NET Framework 4.8、系统 curl 和使用本地命名管道的 Clash Party。已在 Clash Party 2.0.6 与 Mihomo v1.19.35 上测试。仅处理有内联 proxies 的配置，单次最多 500 个节点，跳过 dialer-proxy 链式代理。仅含 proxy-providers 的订阅暂不支持。其他客户端、外部控制器和多实例未适配。
+当前面向 Windows x64、系统 curl 和使用本地命名管道的 Clash Party。已在 Clash Party 2.0.6 与 Mihomo v1.19.35 上测试。仅处理有内联 proxies 的配置，单次最多 500 个节点，跳过 dialer-proxy 链式代理。仅含 proxy-providers 的订阅暂不支持。其他客户端、外部控制器和多实例未适配。
 
 本地监测绑定客户端登记 ID。Clash Party 执行 JS 时只提供配置，所以脚本还需要独有的业务组名来识别订阅，并用节点指纹筛选。请避免让多个订阅使用同一标识。修改绑定组名或覆盖生成脚本后，程序会停止写入。检测只使用当前绑定的订阅。
 
@@ -202,21 +202,26 @@ if ($LASTEXITCODE -eq 0) { .\airoute.exe start }
 
 初次读代码可以从[中文源码导读](https://github.com/exfeitu/MihomoAIRoute/blob/main/docs/READING.md)开始。用三个虚构节点试一遍复测规则，再跟着一次点击或一条连接，看看数据怎样从后台回到窗口。
 
-使用 Node.js 24 x64、npm 和 Windows 自带的 .NET Framework C# 编译器。构建脚本将当前 Node 运行时及许可文件复制到 dist，不包含 Mihomo 或订阅配置。若本地没有 Node 许可文件，会从 Node.js 官方仓库下载对应版本的 LICENSE。
+使用 Windows x64、Rust stable、C/C++ 编译器（如 Visual Studio Build Tools 的桌面 C++ 工作负载）、Node.js 24 x64、npm 和 .NET Framework C# 编译器。Node.js 只用于开发和构建。
+
+从 0.9.0 起，托盘和检测后台由 Rust 编译，监测规则和报表逻辑通过内嵌的 QuickJS 运行。为了让旧版一键更新继续识别原有八个文件，Rust 检测后台沿用 `node.exe` 文件名，`engine.cjs` 保留旧命令入口。安装包不含通用 Node.js 运行时。从 0.10.0 起，菜单、面板、设置、命令行和一键更新均使用 Rust。界面进程按需启动，用 Win32 管理窗口、Direct2D 和 DirectWrite 绘图。关闭所有窗口后，界面进程会在短暂空闲后退出，流量记录与检测计划继续运行。
 
 ```powershell
 npm ci --ignore-scripts
 npm test
-npm run test:ui
 npm run build
+npm run test:ui
+node --no-warnings test/native.cjs
+node --no-warnings test/native-binding.cjs
+cargo test --manifest-path native/Cargo.toml --locked --bin route-host
 powershell.exe -NoProfile -File test/Update.ps1
 # 先退出本机实例，然后使用模拟后台验证命令行
 powershell.exe -NoProfile -File test/CLI.ps1
 ```
 
-单元和集成测试使用虚构配置。发布流程还会在隔离环境用固定版本的 Mihomo 和回环服务验证故障切换，不接入用户的代理。界面测试需要 Windows 桌面会话，使用虚构数据检查视口、筛选、键盘操作及刷新位置，将截图保存到 `build/ui/`。
+单元和集成测试使用虚构配置。发布流程还会在隔离环境用固定版本的 Mihomo 和回环服务验证故障切换，不接入用户的代理。Rust 界面测试使用虚构数据和离屏绘图，检查视口、筛选、配置草稿及命中位置，将截图保存到 `build/ui/`。
 
-界面沿用 WinForms。所有自有窗口共用 `windows/Theme.cs` 的暖白底色、陶土强调色和细分隔线。程序按 Windows 系统 DPI 渲染。产品名使用 Segoe UI Semibold，中文界面使用微软雅黑，数字列使用 Segoe UI。节点名前的国旗使用内嵌的 [flag-icons](https://github.com/lipis/flag-icons) 图标，缺少图标时显示地区代码。图标由构建脚本在本地生成，运行时无需联网下载。两处出口信息并排显示，状态同时提供文字和颜色提示。
+界面共用 [Rust 主题与绘制代码](native/src/bin/airoute/draw.rs) 的暖白底色、陶土强调色和细分隔线。程序按显示器 DPI 渲染，界面使用微软雅黑 UI。节点名前的国旗使用内嵌的 [flag-icons](https://github.com/lipis/flag-icons) 图标，缺少图标时显示地区代码。图标由构建脚本在本地生成，运行时无需联网下载。两处出口信息并排显示，状态同时提供文字和颜色提示。
 
 托盘前端通过标准输入输出与本地检测进程通信，不额外暴露管理端口。退出托盘后可使用 `node src/engine.js check` 查看状态，`top` 或 `full` 会执行真实检测并提交通过校验的结果。请勿公开命令输出中的节点名称。
 

@@ -52,10 +52,14 @@ internal static class UpdaterTest {
             foreach (string name in new[]{"LICENSE","node_modules/croner/LICENSE","node_modules/flag-icons/LICENSE","THIRD_PARTY_NOTICES.md"})
                 Require(license.Contains(File.ReadAllText(name)), "Missing license " + name);
             Require(File.ReadAllText(Path.Combine(dist,"yaml-LICENSE.txt")) == File.ReadAllText("node_modules/yaml/LICENSE"), "yaml license mismatch");
-            Require(File.ReadAllText(Path.Combine(dist,"node-LICENSE.txt")).Contains("Node.js"), "Missing Node license");
-            foreach (string exe in new[]{"MihomoAIRoute.exe","airoute.exe","MihomoUpdate.exe"})
-                using (var reader = new StreamReader(Assembly.Load(File.ReadAllBytes(Path.Combine(dist,exe))).GetManifestResourceStream("LICENSE.txt")))
-                    Require(reader.ReadToEnd() == File.ReadAllText("LICENSE"), "Embedded license mismatch " + exe);
+            foreach(string item in new[]{"QuickJS","rquickjs","rusqlite","SQLite","windows-sys"})
+                Require(File.ReadAllText(Path.Combine(dist,"node-LICENSE.txt")).Contains(item), "Missing native notice "+item);
+            foreach(string exe in new[]{"MihomoAIRoute.exe","node.exe","airoute.exe","MihomoUpdate.exe"}) {
+                byte[] pe = File.ReadAllBytes(Path.Combine(dist,exe));
+                int optional = BitConverter.ToInt32(pe,60)+24;
+                Require(BitConverter.ToUInt16(pe,optional)==0x20b && BitConverter.ToInt64(pe,optional+112+14*8)==0,"Expected native x64 executable "+exe);
+                Require(System.Text.Encoding.UTF8.GetString(pe).Contains(File.ReadAllText("LICENSE")),"Embedded license mismatch "+exe);
+            }
             Console.WriteLine("Distribution licenses verified");
             var version = Version.Parse(System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(dist,"airoute.exe")).ProductVersion);
             var source = Assembly.GetExecutingAssembly().Location;
@@ -118,11 +122,9 @@ internal static class UpdaterTest {
             Require(close.IsCancellationRequested, "close during install not exercised");
             Require(new ReleaseUpdater(home,Console.WriteLine).Current == version, "install failed");
             Require(File.ReadAllText(state) == "keep", "data changed");
-            using (var embedded=Assembly.Load(File.ReadAllBytes(Path.Combine(dist,"MihomoAIRoute.exe"))).GetManifestResourceStream("MihomoUpdate.exe"))
-            using (var copy=new MemoryStream()) {
-                embedded.CopyTo(copy);
-                Require(copy.ToArray().SequenceEqual(File.ReadAllBytes(Path.Combine(dist,"MihomoUpdate.exe"))),"helper mismatch");
-            }
+            byte[] helper=File.ReadAllBytes(Path.Combine(dist,"airoute.exe"));
+            helper[BitConverter.ToInt32(helper,60)+92]=2;
+            Require(helper.SequenceEqual(File.ReadAllBytes(Path.Combine(dist,"MihomoUpdate.exe"))),"helper mismatch");
             Console.WriteLine("Updater checks passed: stable version, SHA-256, allowlist, rollback, offline install, retained data, embedded helper");
             return 0;
         } catch (Exception e) { Console.Error.WriteLine(e); return 1; }

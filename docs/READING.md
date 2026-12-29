@@ -33,8 +33,9 @@ for (const task of ["check", "top", "full"]) {
 
 ```mermaid
 flowchart TD
-    cli["airoute.exe 命令行"] -->|命名管道| tray["MihomoAIRoute.exe 托盘和窗口"]
-    tray -->|标准输入发送命令| engine["node.exe 运行 engine.cjs"]
+    cli["airoute.exe 命令行"] -->|命名管道| tray["MihomoAIRoute.exe Rust 托盘"]
+    tray -->|标准输入发送命令| engine["node.exe Rust 检测后台"]
+    tray <-->|按需启动| panel["airoute.exe Rust 界面"]
     engine -->|标准输出逐行返回 JSON| tray
     engine --> route["节点检测和分流"]
     engine --> meter["流量采集和查询"]
@@ -44,21 +45,21 @@ flowchart TD
     updater -->|查询状态和启停| cli
 ```
 
-- **窗口从哪里开始运行？** [Tray.cs](../windows/Tray.cs) 的 `Main` 创建托盘应用。C# 的 `partial` 让同一个类可以写在多个文件里。[Tray.Layout.cs](../windows/Tray.Layout.cs) 管布局，[Tray.Engine.cs](../windows/Tray.Engine.cs) 管后台通信，它们共用同一份窗口状态。
-- **后台从哪里开始运行？** [engine.js](../src/engine.js) 底部的 `cli` 解析命令，`run` 管理监测和采集。安装包中的 `engine.cjs` 是 [构建脚本](../windows/build.ps1) 打包生成的，修改源码要从 `src/` 开始。
-- **终端怎样控制托盘？** [Airoute.cs](../windows/cli/Airoute.cs) 查找同一会话、同一安装目录的程序，经 [ControlPipe.cs](../windows/ControlPipe.cs) 把命令送到 `RouteTray.HandleCommand`。
+- **窗口从哪里开始运行？** [Rust 托盘](../native/src/bin/tray/main.rs) 根据需要启动 airoute.exe --panel。[窗口消息循环](../native/src/bin/airoute/window.rs) 接收点击和键盘输入。[面板](../native/src/bin/airoute/dashboard.rs) 与 [表单](../native/src/bin/airoute/sheets/forms.rs) 共用 [绘制和命中区域](../native/src/bin/airoute/draw.rs)。隐藏后，托盘保留快照，界面进程空闲退出。
+- **后台从哪里开始运行？** [Rust 入口](../native/src/main.rs) 启动 [事件循环](../native/src/runtime.rs)。[bridge.js](../native/bridge.js) 把 [策略函数](../src/engine.js) 连接到 Rust 提供的文件、网络、进程和 SQLite 接口。构建时将脚本嵌入后台。磁盘上的 engine.cjs 只用于兼容旧命令。
+- **终端怎样控制托盘？** [命令行](../native/src/bin/airoute/system.rs) 按会话和路径找实例，向 [控制管道](../native/src/bin/tray/control.rs) 发送单字节命令。托盘将后台消息和用户指令串行处理，返回一行 JSON。
 
 ## 登录自启为什么只设置一次
 
-在 [Tray.cs](../windows/Tray.cs) 里，`ApplyFirstRunDefault` 在 `StartEngine` 前运行，因为后台会创建本地数据。[LoginStartup.cs](../windows/LoginStartup.cs) 发现已有数据时保留旧版的启动设置。新用户首次运行时会注册带 `--tray` 的启动命令，并记录已经处理过默认值。[Sheets.cs](../windows/Sheets.cs) 里的开关直接读写当前用户的启动项。这个记录让用户关闭自启后，即使重建数据目录也不会重复开启。
+[首次启动](../native/src/bin/airoute/system.rs) 在检测后台写入数据前运行。已有配置会保留旧设置。新用户首次运行时注册带 --tray 的登录启动命令，登记初始化标记。用户关闭自启后，即使重建数据目录也不会重复开启。
 
 ## 路线一 · 点下「复测优先节点」之后
 
-1. **接收命令。** 在 [Tray.cs](../windows/Tray.cs) 搜 `Send("top")`，再到 [engine.js](../src/engine.js) 看 `tick`。手动按钮和定时计划最终使用相同的检测流程。[schedule.js](../src/schedule.js) 的 `take` 负责合并同时到期的任务，避免全量检测后紧接着再测一次优先节点。
+1. **接收命令。** 在 [界面动作](../native/src/bin/airoute/app.rs) 搜 `"top"`，再到 [engine.js](../src/engine.js) 看 `tick`。手动按钮和定时计划最终使用相同的检测流程。[schedule.js](../src/schedule.js) 的 `take` 负责合并同时到期的任务，避免全量检测后紧接着再测一次优先节点。
 2. **确定范围。** [party.js](../src/party.js) 的 `snapshot` 读取当前绑定并记住文件内容的摘要。接下来就是刚才实验里的 `jobs`。
 3. **得到评分。** [probe.js](../src/probe.js) 的 `scan` 安排多节点检测，`measure` 测一个节点。成功的一轮会把应用页、登录入口和资源请求耗时相加。假设三轮分别是 1000、1200、2000 毫秒，平均为 1400，最慢为 2000。两者再取平均，评分就是 **1700 毫秒**。所以偶尔很慢的节点会被排到后面。
-4. **合并成绩。** [plan.js](../src/plan.js) 的 `merge` 按节点 ID 把新成绩放回订阅列表。`rankGemini` 只保留通过三轮检测的候选。默认按评分排序。若在 [GeminiSheet.cs](../windows/GeminiSheet.cs) 选择日本、新加坡，`state.json` 中的 `geminiRegions` 就是 `["JP","SG"]`。实测日本出口先排，新加坡其次，其他地区共用最后一档。每档内部按评分排序。保存时 `reorderGemini` 复用已有成绩，保留普通 AI 的候选顺序和检测历史。
-5. **提交并刷新。** [party.js](../src/party.js) 的 `commit` 会检查检测期间文件有没有变化，校验配置并保留恢复信息。后台发出状态后，[Tray.Engine.cs](../windows/Tray.Engine.cs) 的 `HandleEngineLine` 通过 `BeginInvoke` 把刷新交回窗口线程。
+4. **合并成绩。** [plan.js](../src/plan.js) 的 `merge` 按节点 ID 把新成绩放回订阅列表。`rankGemini` 只保留通过三轮检测的候选。默认按评分排序。若在 [地区设置](../native/src/bin/airoute/sheets.rs) 选择日本、新加坡，`state.json` 中的 `geminiRegions` 就是 `["JP","SG"]`。实测日本出口先排，新加坡其次，其他地区共用最后一档。每档内部按评分排序。保存时 `reorderGemini` 复用已有成绩，保留普通 AI 的候选顺序和检测历史。
+5. **提交并刷新。** [party.js](../src/party.js) 的 `commit` 会检查检测期间文件有没有变化，校验配置并保留恢复信息。后台发出状态后，[窗口状态](../native/src/bin/airoute/app.rs) 在消息线程上接收快照，按需刷新。
 
 改分流规则前，先看 [policy.js](../src/policy.js) 和 `plan.render`。后者会把整个 `main` 函数转成文本写进覆写。函数内部添加注释也会改变生成文件的摘要。只想解释实现时，写在函数外面即可。
 
@@ -75,19 +76,19 @@ flowchart TD
 | [meter_db.js](../src/meter_db.js) | `flushPending` 写入 SQLite，`queryReport` 按时间、订阅和维度汇总 |
 | [meter_alerts.js](../src/meter_alerts.js) | 根据用量、套餐和重置信息估算预算，处理提醒 |
 
-**拖动图表时怎么保证数据显示在正确的位置？** [TrafficPanel.cs](../windows/TrafficPanel.cs) 的 `BuildQueryParams` 取当前可见的时间区间，包含起点、排除终点。时间戳以秒为单位。[Tray.Engine.cs](../windows/Tray.Engine.cs) 给每个查询分配 `reqId`。[meter_ipc.js](../src/meter_ipc.js) 收到 `meter_query`，在 `meter_report` 里原样带回编号。窗口只显示最新请求的结果，较早的回复即使晚到也不会覆盖当前图表。
+**拖动图表时怎么保证数据显示在正确的位置？** [账本视图](../native/src/bin/airoute/traffic.rs) 的 `params` 取当前可见的时间区间，包含起点、排除终点。时间戳以秒为单位。query 给每个查询分配 `reqId`。[meter_ipc.js](../src/meter_ipc.js) 收到 `meter_query`，在 `meter_report` 里原样带回编号。窗口只显示最新请求的结果，较早的回复即使晚到也不会覆盖当前图表。
 
-改绘制和滚轮缩放看 [TrafficChart.cs](../windows/TrafficChart.cs)，改拖动看 [TrafficPan.cs](../windows/TrafficPan.cs)，改预算展示看 [TrafficPanel.Budgets.cs](../windows/TrafficPanel.Budgets.cs)，改页面布局看 [TrafficPanel.Layout.cs](../windows/TrafficPanel.Layout.cs)。报表字段在 [TrafficModels.cs](../windows/TrafficModels.cs) 里。
+缩放、拖动、柱形和预算展示都在 [traffic.rs](../native/src/bin/airoute/traffic.rs)。报表字段由 [meter_db.js](../src/meter_db.js) 和 [meter_alerts.js](../src/meter_alerts.js) 提供。
 
 ## 改猫咪配色，从哪里开始
 
 [icon-colors.json](../windows/icon-colors.json) 的每一行定义一种配色。第一行对应 [原稿](../windows/tray.svg) 的五个色值，其余各行分别指定毛色、条纹、轮廓和两个圆点。[assets.cjs](../windows/assets.cjs) 构建时为每种配色生成 15 个尺寸，最小两档只画两条宽背纹。
 
-[IconSheet.cs](../windows/IconSheet.cs) 处理选择与预览，[IconPalette.cs](../windows/IconPalette.cs) 把稳定的配色 ID 写入本机。保存成功后，`RouteTray.ApplyIcon` 按实际尺寸替换托盘、标题栏和侧栏图标，再释放旧图标。因为颜色独立于监测后台，换色时不用重启检测或重新加载订阅。
+[表单](../native/src/bin/airoute/sheets/forms.rs) 展示配色。[界面动作](../native/src/bin/airoute/app.rs) 保存稳定的配色 ID，并通知托盘刷新。换色时不用重启检测或重新加载订阅。
 
 ## 更新失败时，谁来恢复旧版
 
-[UpdateLauncher.cs](../windows/UpdateLauncher.cs) 把内嵌更新器释放到独立目录，主程序退出后它仍能运行。[ReleaseUpdater.cs](../windows/update/ReleaseUpdater.cs) 查询正式版，核对压缩包校验和及文件清单。[Install.cs](../windows/update/Install.cs) 的 `Apply` 先检查是否正在检测或写配置，再保存运行状态、停止旧进程、逐个替换文件。每成功替换一个文件，就把文件名压入栈。失败时按相反顺序恢复，再尝试恢复先前的运行状态。
+[更新模块](../native/src/bin/airoute/update.rs) 将自身复制到独立目录，主程序退出后它仍能运行。下载时检查每次跳转的来源，核对压缩包摘要、文件清单及版本。安装前保存运行状态，停机后写入恢复日志、替换文件，再检查新版是否就绪。失败时按相反顺序恢复。如果文件已被用户改动，则保留现场。
 
 程序文件与个人数据分开放置。默认的 `data/` 下，`state.json` 保存绑定和检测历史，`schedule.json` 保存计划，`meter.sqlite` 和 `meter_settings.json` 保存账本与设置。`running.lock` 记录后台进程，`pending.json` 用于恢复中断的配置写入。不要把这些文件提交到仓库，也不要在程序运行时手动删除它们。
 
@@ -101,4 +102,4 @@ node --test --test-name-pattern="counter delta" test/meter.test.js
 node --test test/meter_ipc.test.js
 ```
 
-想看完整结果就运行 `npm test`。在 Windows 上，`npm run test:ui` 用 [Preview.cs](../test/Preview.cs) 渲染界面到 `build/ui/`，`powershell.exe -NoProfile -File test/Update.ps1` 用 [Updater.cs](../test/Updater.cs) 在临时目录测试安装与回滚。
+执行 npm test 和 npm run build 后，npm run test:ui 会在 Windows 上运行 [Rust 界面测试](../native/src/bin/airoute/tests.rs)。npm run test:ui:legacy 保留旧界面作为对照。test/Update.ps1 用旧更新器验证新版分发格式。

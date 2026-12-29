@@ -378,6 +378,12 @@ class Preview : RouteTray {
         Hide();Show();Application.DoEvents();CheckSize();
         grid.CurrentCell=grid.Rows[19].Cells[1];
         grid.FirstDisplayedScrollingRowIndex=14;
+        Close();Application.DoEvents();
+        Require(!Visible && grid.RowCount==0 && Read<RouteGrid>("history").RowCount==0,"tray retained node grids");
+        Data(42);
+        Require(grid.RowCount==0,"hidden update rebuilt node grid");
+        Show();Application.DoEvents();
+        Require(grid.RowCount==42 && grid.CurrentRow.Index==19 && grid.FirstDisplayedScrollingRowIndex==14,"node position after reopening");
         Data(42,true);
         Require(grid.FirstDisplayedScrollingRowIndex==14,"refresh position");
         Data(42,false,false,false,true);
@@ -496,6 +502,14 @@ class Preview : RouteTray {
         Require(box.AutoScrollPosition.Y==before,"budget refresh changed position");
         ranking.CurrentCell=ranking.Rows[19].Cells[1];
         ranking.FirstDisplayedScrollingRowIndex=14;
+        Require(ranking.VirtualMode && (string)ranking.Rows[19].Cells[1].Value=="程序 19","virtual ranking value");
+        Close();Application.DoEvents();
+        Require(!Visible && !IsDisposed && ranking.RowCount==0 && box.Controls.Count==0,"tray retained ledger controls");
+        Require(typeof(TrafficPanel).GetField("report",Flags).GetValue(panel)==null && Read<int>("latestMeterQuery")==0,"tray retained ledger data");
+        Show();Application.DoEvents();
+        panel.ApplyReport(many);
+        Require(ranking.CurrentRow.Index==19 && ranking.FirstDisplayedScrollingRowIndex==14,"ledger position after reopening");
+        Require(box.AutoScrollPosition.Y==before,"budget position after reopening");
         Array.Reverse(many.rankings);
         panel.ApplyReport(many);
         Require(ranking.FirstDisplayedScrollingRowIndex==45 && ranking.CurrentRow.Index==40,"traffic anchor lost");

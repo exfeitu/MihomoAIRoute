@@ -165,6 +165,7 @@ internal sealed partial class TrafficPanel : Panel {
         VisibleChanged += (s, e) => {
             autoTimer.Enabled = Visible && autoRefresh;
             if (Visible) RequestQuery();
+            else rangeTimer.Stop();
         };
         SizeChanged += (s, e) => Arrange();
         ApplyTheme();
@@ -183,6 +184,9 @@ internal sealed partial class TrafficPanel : Panel {
         grid.MultiSelect = false;
         grid.AllowUserToResizeRows = grid.AllowUserToResizeColumns = grid.AllowUserToAddRows = grid.AllowUserToDeleteRows = false;
         grid.EnableHeadersVisualStyles = false;
+        // 排行榜可能有数千个域名。虚拟模式只格式化实际显示的单元格。
+        grid.VirtualMode = true;
+        grid.CellValueNeeded += RankingValue;
 
         AddCol("rank", "#", 40, true, DataGridViewContentAlignment.MiddleCenter);
         AddCol("name", "应用", 220, false, DataGridViewContentAlignment.MiddleLeft);
@@ -263,6 +267,24 @@ internal sealed partial class TrafficPanel : Panel {
             if (fillW > 0) Theme.Box(e.Graphics, new Rectangle(barX, barY, fillW, 5), 2, Theme.Primary, Theme.Primary);
             e.Graphics.Restore(saved);
         };
+    }
+
+    void RankingValue(object sender, DataGridViewCellValueEventArgs e) {
+        var list = report == null ? null : report.rankings;
+        if (list == null || e.RowIndex < 0 || e.RowIndex >= list.Length) return;
+        var it = list[e.RowIndex];
+        switch (e.ColumnIndex) {
+            case 0: e.Value = (e.RowIndex + 1).ToString(); break;
+            case 1:
+                e.Value = selectedDim == "node" && it.mult > 0 && Math.Abs(it.mult - 1.0) > 0.001
+                    ? it.name + "  [" + it.mult.ToString("0.##") + "×]" : it.name;
+                break;
+            case 2: e.Value = Theme.FormatBytes(it.total); break;
+            case 3: e.Value = Theme.FormatBytes(it.d); break;
+            case 4: e.Value = Theme.FormatBytes(it.u); break;
+            case 5: e.Value = Theme.FormatBytes(it.bill); break;
+            case 6: e.Value = (it.share * 100).ToString("0.0") + "%"; break;
+        }
     }
 
     void AddCol(string name, string header, int width, bool numeric, DataGridViewContentAlignment align) {
@@ -422,6 +444,24 @@ internal sealed partial class TrafficPanel : Panel {
         autoTimer.Enabled = enabled && Visible;
     }
 
+    // 收到托盘后只保留查询条件和位置。重新显示时由 VisibleChanged 重新查询。
+    int savedBudgetScroll;
+    internal void ReleaseReport() {
+        autoTimer.Stop();
+        rangeTimer.Stop();
+        if (report == null) return;
+        report = null;
+        hoverRow = -1;
+        grid.ReleaseRows();
+        savedBudgetScroll = -budgetBox.AutoScrollPosition.Y;
+        budgetBox.SuspendLayout();
+        while (budgetBox.Controls.Count > 0) budgetBox.Controls[0].Dispose();
+        budgetBox.ResumeLayout();
+        SyncBudgetScroll();
+        chart.ClearBins();
+        rankMeta.Text = trendTotals = trendPeak = trendFooter.Text = "";
+    }
+
     // 自动刷新时按记录标识恢复滚动位置和选中项，不能假设同一行号仍对应同一应用。
     internal void ApplyReport(MeterReport data) {
         if (data == null || rangeTimer.Enabled) return;
@@ -458,40 +498,8 @@ internal sealed partial class TrafficPanel : Panel {
 
         var list = data.rankings ?? new MeterRankItem[0];
         rankMeta.Text = list.Length + " 项 · 合计 " + Theme.FormatBytes(data.filteredTotal);
-        int first = grid.FirstDisplayedScrollingRowIndex;
-        string anchor = resetRanking || first <= 0 ? null : grid.Rows[first].Tag as string;
-        string selected = resetRanking || grid.SelectedRows.Count == 0 ? null : grid.SelectedRows[0].Tag as string;
-        int column = grid.CurrentCell == null ? 1 : grid.CurrentCell.ColumnIndex;
-        int restore = -1, pick = -1;
-        grid.BeginRows();
-        grid.Rows.Clear();
-        for (int i = 0; i < list.Length; i++) {
-            var it = list[i];
-            string display = it.name;
-            if (selectedDim == "node" && it.mult > 0 && Math.Abs(it.mult - 1.0) > 0.001) {
-                display += "  [" + it.mult.ToString("0.##") + "×]";
-            }
-            grid.Rows.Add(
-                (i + 1).ToString(),
-                display,
-                Theme.FormatBytes(it.total),
-                Theme.FormatBytes(it.d),
-                Theme.FormatBytes(it.u),
-                Theme.FormatBytes(it.bill),
-                (it.share * 100).ToString("0.0") + "%"
-            );
-            var key = String.IsNullOrEmpty(it.raw) ? it.name : it.raw;
-            grid.Rows[i].Tag = key;
-            if (key != null && key == anchor) restore = i;
-            if (key != null && key == selected) pick = i;
-        }
-        if (pick >= 0) grid.CurrentCell = grid.Rows[pick].Cells[grid.Columns[column].Visible ? column : 1];
-        else grid.ClearSelection();
-        grid.EndRows();
-        if (grid.Visible && list.Length > 0 && grid.Height > grid.ColumnHeadersHeight) {
-            int fallback = resetRanking ? 0 : Math.Max(0, Math.Min(first, list.Length - 1));
-            grid.FirstDisplayedScrollingRowIndex = restore >= 0 ? restore : fallback;
-        }
+        var keys = Array.ConvertAll(list, it => String.IsNullOrEmpty(it.raw) ? it.name : it.raw);
+        grid.ReplaceRows(keys, resetRanking, () => grid.RowCount = list.Length);
         resetRanking = false;
         Invalidate();
     }

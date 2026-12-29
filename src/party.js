@@ -279,6 +279,7 @@ function snapshot(opts, state) {
   return { script, runtime, base, rows: inventory(cfg), guard };
 }
 function controller() {
+  if (globalThis.routeNative) return routeNative.controller(hash);
   const prefix = "\\\\.\\pipe\\";
   const pipes = fs
     .readdirSync(prefix)

@@ -30,7 +30,7 @@ function connectMeter(opts, send) {
     home: opts.home,
     party: opts.party,
     emit: send,
-    resolvePorts,
+    resolvePorts: globalThis.routeNative?.resolvePorts || resolvePorts,
   });
   meter.start();
 

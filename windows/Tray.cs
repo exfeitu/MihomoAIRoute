@@ -8,28 +8,13 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-// 主窗口和托盘共用一个实例。界面布局见 Tray.Layout.cs，后台消息见 Tray.Engine.cs。
+// 菜单和窗口共享同一个按需启动的界面进程。界面布局见 Tray.Layout.cs，后台消息见 Tray.Engine.cs。
 partial class RouteTray : Form {
-    [STAThread]
-    static void Main(string[] args) {
-        Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-        bool first;
-        using (var singleton = new Mutex(true, @"Local\MihomoAIRoute", out first)) {
-            if (!first) { if (Array.IndexOf(args, "--tray") < 0) Sheet.Tell(null, "监测程序已在运行", "双击系统托盘中的 " + ProductInfo.DisplayName + " 图标即可打开面板。"); return; }
-            try { if (UpdateLauncher.RecoverIfInterrupted()) return; }
-            catch (Exception e) {
-                if (!args.Contains("--tray")) Sheet.Tell(null,"更新恢复未完成",e.Message);
-                return;
-            }
-            Application.Run(new RouteTray(Array.IndexOf(args, "--tray") >= 0));
-        }
-    }
-
     static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
     static readonly string Home = Path.Combine(Root, "data");
-    readonly LoginStartup loginStartup = new LoginStartup(Application.ExecutablePath);
+    readonly LoginStartup loginStartup = new LoginStartup(Path.Combine(Root,"MihomoAIRoute.exe"));
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
-    readonly ControlPipe control = new ControlPipe();
+
     readonly object stdinLock = new object();
     readonly NotifyIcon icon = new NotifyIcon();
     readonly TrayNotifications notices = new TrayNotifications(Home);
@@ -44,6 +29,7 @@ partial class RouteTray : Form {
         if (noticeTip.Length > 63) noticeTip = noticeTip.Substring(0, 63);
         noticeTipUntil = DateTime.UtcNow.AddSeconds(30);
         icon.Text = noticeTip;
+        if (remote) Post("@tip " + noticeTip.Replace("\n"," "));
     }
     Icon windowIcon, headerIcon;
     readonly ToolTip hint = new ToolTip();
@@ -72,14 +58,15 @@ partial class RouteTray : Form {
     MeterSettings meterSettings = new MeterSettings();
     bool panelActive, viewingTraffic;
     Process child;
-    bool exitRequested, paused, stopped, meterPaused, silentStart, userPickedTab;
+    bool exitRequested, paused, stopped, meterPaused, userPickedTab;
     int activePage; // 0 = nodes, 1 = history, 2 = traffic
     int mode;
-    int nextReqId = 1, latestMeterQuery;
+    int nextReqId = 1;
+    volatile int latestMeterQuery;
     string lastRows, lastHistory;
 
     internal RouteTray(bool silent) {
-        silentStart = silent;
+
         Text = ProductInfo.DisplayName;
         if (silent) { ShowInTaskbar = false; WindowState = FormWindowState.Minimized; }
         AutoScaleMode = AutoScaleMode.None; Font = Theme.Body;
@@ -178,24 +165,33 @@ partial class RouteTray : Form {
             if (!exitRequested && !tray.Visible) tray.OpenAt(trayAnchor);
         };
         tray.Opening += (s, e) => trayClick.Stop();
+        VisibleChanged += (s,e) => {
+            if (exitRequested || Disposing || IsDisposed) return;
+            if (Visible) {
+                if (current.message != null || current.rows != null || current.history != null)
+                    RenderRows(false);
+                return;
+            }
+            // 关闭按钮和 CLI hide 都会经过这里。保留最新监测快照与托盘菜单，
+            // 释放可以从快照重建的表格、序列化缓存、报表和绘图缓冲。
+            latestMeterQuery = 0;
+            trafficPanel.ReleaseReport();
+            table.ReleaseRows();
+            history.ReleaseRows();
+            lastRows = lastHistory = null;
+            shown = new NodeRow[0];
+            BufferedGraphicsManager.Current.Invalidate();
+        };
         FormClosing += (s, e) => {
-            if (e.CloseReason == CloseReason.UserClosing && !exitRequested) { e.Cancel = true; Hide(); }
-            else { Send("quit"); icon.Visible = false; }
+            if ((e.CloseReason == CloseReason.UserClosing || e.CloseReason == CloseReason.None) && !exitRequested) {
+                e.Cancel = true;
+                tray.Close();
+                Hide();
+            }
+            else { if (!remote) Send("quit"); icon.Visible = false; }
         };
         Load += (s, e) => {
             Theme.StyleWindow(this);
-            icon.Visible = true;
-            BeginInvoke((Action)(() => {
-                try {
-                    loginStartup.ApplyFirstRunDefault(Home);
-                } catch (Exception ex) {
-                    if (!LoginStartup.IsAccessError(ex)) throw;
-                    Notify("未能设置登录自启", "可在「监测设置」中重试。");
-                }
-                notices.Refresh(activePalette);
-                StartEngine();
-                control.Listen(HandleCommand);
-            }));
         };
         Shown += (s, e) => { if (silent) Hide(); };
         SizeChanged += (s, e) => Arrange();
@@ -204,7 +200,7 @@ partial class RouteTray : Form {
 
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            control.Dispose();
+
             var trayImage = icon.Icon;
             icon.Dispose();
             if (trayImage != null) trayImage.Dispose();
@@ -264,7 +260,8 @@ partial class RouteTray : Form {
         headerIcon = color.CreateIcon(Ui.Size(26, 26));
         Icon = windowIcon;
         icon.Icon = color.CreateIcon(SystemInformation.SmallIconSize);
-        if (icon.Visible) notices.Refresh(color);
+        if (icon.Visible || remote) notices.Refresh(color);
+        if (remote) Post("@icon");
         Invalidate();
         if (oldTray != null) oldTray.Dispose();
         if (oldHeader != null) oldHeader.Dispose();
@@ -448,7 +445,7 @@ partial class RouteTray : Form {
         exitRequested = true; Send("quit"); status.Text = "等待当前请求结束…";
         trayClick.Stop();
         trayMeterPause.Enabled = trayRestart.Enabled = trayScan.Enabled = trayTop.Enabled = trayPause.Enabled = full.Enabled = top.Enabled = pause.Enabled = false;
-        if (child == null || child.HasExited) Close();
+        if (remote) Application.ExitThread(); else if (child == null || child.HasExited) Close();
     }
 
     void TogglePause() { Send(paused ? "resume" : "pause"); }
@@ -548,7 +545,7 @@ partial class RouteTray : Form {
         if (tip.Length > 63) tip = tip.Substring(0, 63);
         icon.Text = DateTime.UtcNow < noticeTipUntil ? noticeTip : tip;
 
-        if (activePage == 2) trafficPanel.UpdateLiveSpeed(ms.downSpeed, ms.upSpeed);
+        if (trafficPanel.Visible) trafficPanel.UpdateLiveSpeed(ms.downSpeed, ms.upSpeed);
     }
 
     static string Number(int n) { return n > 0 ? n.ToString() : "—"; }
@@ -604,8 +601,8 @@ partial class RouteTray : Form {
         hint.SetToolTip(status, status.Text + "\r\n" + (u.nextStep ?? (u.bindingCode == "verified" ? "绑定已验证 · 点击修改监测计划" : "点击修改监测计划")));
         hint.SetToolTip(pause, (paused ? "继续" : "暂停") + "监测");
         hint.SetToolTip(gem, gem.Text); hint.SetToolTip(ai, ai.Text);
-        RenderRows(false);
-        if (child != null && !userPickedTab && activePage == 0 && u.rows == null && !u.busy && u.reason == null) {
+        if (Visible) RenderRows(false);
+        if ((remote || child != null) && !userPickedTab && activePage == 0 && u.rows == null && !u.busy && u.reason == null) {
             SelectTab(2);
         }
         Invalidate();

@@ -345,6 +345,41 @@ test("legacy SQLite migration, queryReport, CSV export, and retention pruning", 
   assert.ok(!csv.includes("direct"));
 });
 
+test("流式报表按条件下钻，保留未知域名、混合倍率和未筛选趋势", (t) => {
+  const db = openDb(":memory:");
+  t.after(() => db.close());
+  const start = 1750003200;
+  const plan = "Plan 'A'";
+  const base = { sub: plan, app: "浏览器", host: "", mult: 0.5, kind: "proxy", d: 1, u: 0 };
+  const rows = [
+    {}, {}, { mult: 2 }, { host: "a.example", app: "下载", d: 30 },
+    { sub: "B", d: 50 }, { kind: "direct", d: 70 }, { kind: "unassigned", d: 90 },
+  ].map((row, i) => {
+    const slot = start + i * 300;
+    return { ...base, ...row, day: localDay(slot), slot, node: "N", grp: "G" };
+  });
+  flushPending(db, rows, 0, start);
+  const params = {
+    fromSec: start, toSec: start + 86400, sub: plan, dim: "host",
+    withTrendDetail: true, filters: { app: "浏览器", grp: "G", ignored: "x" },
+  };
+  const result = queryReport(db, params);
+  assert.equal(result.summary.proxyTotal, 33);
+  assert.equal(result.summary.billTotal, 19);
+  assert.equal(result.summary.directTotal, 70);
+  assert.equal(result.summary.unassignedTotal, 90);
+  assert.equal(result.filteredTotal, 3);
+  assert.equal(result.rankings.length, 1);
+  assert.equal(result.rankings[0].name, "无域名");
+  assert.equal(result.rankings[0].mult, 0);
+  assert.equal(result.rankings[0].bill, 4);
+  assert.equal(result.trendDetail.length, 4);
+  const empty = queryReport(db, { ...params, filters: { app: "x' OR 1=1 --" } });
+  assert.deepEqual(empty.rankings, []);
+  assert.deepEqual(empty.trend, result.trend);
+  assert.deepEqual(empty.summary, result.summary);
+});
+
 test("wheel ranges keep trend, summary, rankings and export on the same interval", (t) => {
   const db = openDb(":memory:");
   t.after(() => db.close());

@@ -154,20 +154,10 @@ internal sealed class RouteGrid : PaperGrid {
     }
     // Preserve the visible node across periodic refreshes, including a new ranking.
     internal void Replace(string[][] data,string[] keys,bool reset){
-        int first=FirstDisplayedScrollingRowIndex,selected=SelectedRows.Count==0?-1:SelectedRows[0].Index;
-        string anchor=first<0||reset?null:Rows[first].Tag as string;
-        string pick=selected<0||reset?null:Rows[selected].Tag as string;
-        int col=CurrentCell==null?1:CurrentCell.ColumnIndex;
         HoverRow(-1);
-        BeginRows();
-        try{
+        ReplaceRows(keys,reset,()=>{
             Rows.Clear();
-            for(int i=0;i<data.Length;i++)Rows[Rows.Add(data[i])].Tag=keys[i];
-            if(data.Length==0)return;
-            int current=Array.IndexOf(keys,pick),restored=Array.IndexOf(keys,anchor);
-            if(current>=0)CurrentCell=Rows[current].Cells[Columns[col].Visible?col:1];
-            else ClearSelection();
-            if(Visible&&ClientSize.Height>ColumnHeadersHeight)FirstDisplayedScrollingRowIndex=restored>=0?restored:reset?0:Math.Max(0,Math.Min(first,RowCount-1));
-        }finally{EndRows();}
+            foreach(var row in data)Rows.Add(row);
+        });
     }
 }

@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-// RouteTray 与 Node 后台之间的通信。第一次阅读从 StartEngine 进入，沿两条方向看：
+// RouteTray 经 Rust 托盘与后台通信。第一次阅读从 Tray.Panel.cs 的 RunPanel 进入。
 // 发出命令：Send / SendJson → src/engine.js。接收消息：HandleEngineLine → 各页面刷新。
 partial class RouteTray {
     // 字段名直接对应 JSON。NodeRow.name 是界面可见的名称，不用它合并节点检测结果。
@@ -139,10 +139,11 @@ partial class RouteTray {
                 return;
             }
             if (line.IndexOf("\"type\":\"meter_report\"", StringComparison.Ordinal) >= 0) {
+                if (latestMeterQuery == 0) return; // 关窗前发出的查询可能刚刚完成。
                 var env = json.Deserialize<MeterReportEnvelope>(line);
                 if (env != null && env.data != null) OnWorkerMessage(sender, () => {
                     // 用户连续切换时间范围时，旧报表不能覆盖刚选的新范围。
-                    if (env.reqId == latestMeterQuery) trafficPanel.ApplyReport(env.data);
+                    if (Visible && env.reqId == latestMeterQuery) trafficPanel.ApplyReport(env.data);
                 });
                 return;
             }
@@ -232,6 +233,7 @@ partial class RouteTray {
     }
 
     void Send(string cmd) {
+        if (remote) { Post(cmd); return; }
         lock (stdinLock) {
             try {
                 if (child == null || child.HasExited) return;

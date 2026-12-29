@@ -135,6 +135,47 @@ internal class PaperGrid : DataGridView {
     }
 
     bool updating;
+    // 跨刷新、收起再打开时，只保留首行与选中行的标识，不持有旧表格行。
+    string[] rowKeys = new string[0];
+    string anchor, selected;
+    int topIndex, column = 1;
+
+    void RememberRows() {
+        if (rowKeys.Length == 0) return;
+        topIndex = Math.Max(0, FirstDisplayedScrollingRowIndex);
+        anchor = topIndex < rowKeys.Length ? rowKeys[topIndex] : null;
+        int pick = SelectedRows.Count == 0 ? -1 : SelectedRows[0].Index;
+        selected = pick >= 0 && pick < rowKeys.Length ? rowKeys[pick] : null;
+        column = CurrentCell == null ? 1 : CurrentCell.ColumnIndex;
+    }
+
+    internal void ReleaseRows() {
+        RememberRows();
+        rowKeys = new string[0];
+        if (RowCount > 0) Rows.Clear();
+    }
+
+    internal void ReplaceRows(string[] keys, bool reset, Action populate) {
+        RememberRows();
+        if (reset) { topIndex = 0; anchor = selected = null; }
+        // 流量排行榜停在顶部时，第一名变化也应继续显示榜首。
+        if (VirtualMode && topIndex == 0) anchor = null;
+        BeginRows();
+        try {
+            populate();
+            rowKeys = keys;
+            if (keys.Length == 0) { topIndex = 0; anchor = selected = null; return; }
+            int pick = selected == null ? -1 : Array.IndexOf(keys, selected);
+            if (pick >= 0) CurrentCell = Rows[pick].Cells[Columns[column].Visible ? column : 1];
+            else ClearSelection();
+        } finally { EndRows(); }
+        if (Visible && ClientSize.Height > ColumnHeadersHeight) {
+            int first = anchor == null ? -1 : Array.IndexOf(keys, anchor);
+            FirstDisplayedScrollingRowIndex = first >= 0 ? first : Math.Min(topIndex, keys.Length - 1);
+        }
+        Invalidate();
+    }
+
     internal void BeginRows() {
         updating = true;
         SuspendLayout();

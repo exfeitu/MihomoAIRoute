@@ -90,3 +90,9 @@ fs.writeFileSync(
   "build/assets.rsp",
   [...resources, ...icons].join("\n") + "\n",
 );
+
+// 用编译期资源绘制旗帜，运行时无需联网或依赖工作目录。
+fs.writeFileSync("build/flags.rs", "match code {\n" +
+  fs.readdirSync(source).filter(f => /^[a-z]{2}\.svg$/.test(f) && f !== "xx.svg").map(f => f.slice(0, 2).toUpperCase()).map(code =>
+   JSON.stringify(code)+' => Some(&include_bytes!("flags/'+code+'.png")[..]),').join("\n")+
+  "\n_ => None }\n");
