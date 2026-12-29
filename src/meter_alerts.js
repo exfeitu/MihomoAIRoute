@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { sanitizeInterval } = require("./meter_sampling");
 const { getSubUsageInRange, recentSubRates, localDay } = require("./meter_db");
 
 const GiB = 1024 * 1024 * 1024;
@@ -7,6 +8,7 @@ const MiB = 1024 * 1024;
 
 const DEFAULT_SETTINGS = {
   retentionDays: 90,
+  sampleIntervalMs: 0,
   alertsEnabled: false,
   cooldownMinutes: 30,
   quotaThresholds: [80, 90, 95],
@@ -22,6 +24,7 @@ const DEFAULT_SETTINGS = {
 function sanitizeSettings(raw) {
   const s = { ...DEFAULT_SETTINGS, ...(raw && typeof raw === "object" ? raw : {}) };
   s.retentionDays = Math.max(7, Math.min(3650, Math.round(Number(s.retentionDays) || 90)));
+  s.sampleIntervalMs = sanitizeInterval(s.sampleIntervalMs);
   s.alertsEnabled = Boolean(s.alertsEnabled);
   s.cooldownMinutes = Math.max(1, Math.min(1440, Math.round(Number(s.cooldownMinutes) || 30)));
   s.appBurstMB = Math.max(0, Math.min(102400, Math.round(Number(s.appBurstMB) ?? 500)));

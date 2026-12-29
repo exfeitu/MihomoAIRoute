@@ -11,6 +11,7 @@ internal sealed class MeterSubSetting {
 
 internal sealed class MeterSettings {
     public int retentionDays = 90;
+    public int sampleIntervalMs = 0; // 旧配置缺少此项时默认自适应。
     public bool alertsEnabled = false;
     public bool darkMode = false;
     public bool autoRefresh = true;
@@ -20,7 +21,8 @@ internal sealed class MeterSettings {
 internal sealed class TrafficSettingsSheet : Sheet {
     readonly TextBox retentionBox = new TextBox();
     const string Auto = "自动识别", Monthly = "按月重置", Usage = "按量计费";
-    readonly PaperSelect subSelect, modeSelect;
+    readonly PaperSelect subSelect, modeSelect, samplingSelect;
+    readonly List<string> samplingOptions = new List<string> { "自适应（0.5–5 秒）" };
     readonly Label resetLabel, hint;
     readonly TextBox subBudgetBox = new TextBox(), subResetBox = new TextBox();
     readonly MeterSettings working;
@@ -28,13 +30,22 @@ internal sealed class TrafficSettingsSheet : Sheet {
 
     internal MeterSettings Result { get { return working; } }
 
-    internal TrafficSettingsSheet(MeterSettings current, string[] knownSubs) : base("流量统计与预算设置", 424, "保存", true) {
+    internal TrafficSettingsSheet(MeterSettings current, string[] knownSubs) : base("流量统计与预算设置", 468, "保存", true) {
         working = Clone(current);
-        ClientSize = Ui.Size(500, 424);
-        confirm.Place(370, 360, 104, 38);
-        if (CancelButton is Control) ((Control)CancelButton).Place(278, 360, 82, 38);
+        ClientSize = Ui.Size(500, 468);
+        confirm.Place(370, 404, 104, 38);
+        if (CancelButton is Control) ((Control)CancelButton).Place(278, 404, 82, 38);
 
         int y = 68;
+        Theme.Label(this, "采样间隔", Theme.Small, Theme.Quiet).Place(inset, y, 120, 32);
+        samplingSelect = new PaperSelect(this, "采样间隔");
+        samplingSelect.Place(160, y, 314, 32);
+        for (int ms = 500; ms <= 5000; ms += 500)
+            samplingOptions.Add("固定 · 每 " + (ms / 1000.0).ToString("0.#") + " 秒");
+        int interval = working.sampleIntervalMs;
+        int selected = interval >= 0 && interval <= 5000 && interval % 500 == 0 ? interval / 500 : 0;
+        samplingSelect.SetItems(samplingOptions, samplingOptions[selected]);
+        y += 44;
         RowInput("数据保留天数 (7-3650)", retentionBox, working.retentionDays.ToString(), y, 120);
 
         y += 50;
@@ -86,7 +97,7 @@ internal sealed class TrafficSettingsSheet : Sheet {
         }
 
         var alerts = new PaperButton(this, "流量提醒", "toggle", "", null);
-        alerts.Place(inset, 360, 192, 38);
+        alerts.Place(inset, 404, 192, 38);
         alerts.AccessibleRole = AccessibleRole.CheckButton;
         alerts.Active = working.alertsEnabled;
         alerts.Click += (s,e) => alerts.Active = working.alertsEnabled = !working.alertsEnabled;
@@ -99,6 +110,7 @@ internal sealed class TrafficSettingsSheet : Sheet {
         var c = new MeterSettings();
         if (src == null) return c;
         c.retentionDays = src.retentionDays;
+        c.sampleIntervalMs = src.sampleIntervalMs;
         c.alertsEnabled = src.alertsEnabled;
         c.darkMode = src.darkMode;
         c.autoRefresh = src.autoRefresh;
@@ -123,7 +135,7 @@ internal sealed class TrafficSettingsSheet : Sheet {
     void UpdateMode() {
         bool monthly = modeSelect.SelectedValue == Monthly;
         resetLabel.Visible = subResetBox.Parent.Visible = monthly;
-        hint.Place(inset, monthly ? 316 : 278, 448, 24);
+        hint.Place(inset, monthly ? 360 : 322, 448, 24);
         hint.ForeColor = Theme.Quiet;
         hint.Text = monthly ? "留空使用订阅的重置倒计时。到期更早时，按到期日计算。"
             : modeSelect.SelectedValue == Usage ? "流量按量扣减。按最近 7 天的本机记录估算可用时间。"
@@ -172,6 +184,7 @@ internal sealed class TrafficSettingsSheet : Sheet {
 
     void SaveAndClose() {
         if (!SaveCurrentSub()) return;
+        working.sampleIntervalMs = Math.Max(0, samplingOptions.IndexOf(samplingSelect.SelectedValue)) * 500;
         int n;
         if (int.TryParse(retentionBox.Text.Trim(), out n)) working.retentionDays = Math.Max(7, Math.Min(3650, n));
         DialogResult = DialogResult.OK;

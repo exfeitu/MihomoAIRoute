@@ -41,6 +41,10 @@ function connectMeter(opts, send) {
       fn(msg);
       return;
     }
+    if (msg.cmd === "meter_view") {
+      meter.setViewing(msg.active === true);
+      return;
+    }
     if (msg.cmd === "meter_query") {
       const data = meter.query(msg.params || {});
       send({ type: "meter_report", reqId: msg.reqId, data });

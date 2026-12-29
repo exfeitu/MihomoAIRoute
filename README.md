@@ -17,7 +17,7 @@ Windows 托盘应用，集成了 **Clash Party AI 自动分流检测** 与 **本
 
 从本版更新器开始，替换文件前记录新旧摘要。若安装中断且主程序仍可运行，下次启动会尝试恢复。必要时退出托盘后在安装目录运行同版独立更新器 `.\MihomoUpdate.exe --recover`。发现文件被另外修改或备份不完整时停止覆盖，请保留 updates 目录。旧版内嵌更新器不会因此获得新保护。
 
-自有程序尚未做 Windows 代码签名。正式发布流程为 ZIP、独立更新器和校验文件生成并验证 GitHub 构建来源证明。可用已登录的 GitHub CLI 运行 `gh attestation verify MihomoAIRoute-v0.8.6-win-x64.zip --repo exfeitu/MihomoAIRoute`。应用内更新仍使用 HTTPS、摘要和包结构校验，不自动验证来源证明。
+自有程序尚未做 Windows 代码签名。正式发布流程为 ZIP、独立更新器和校验文件生成并验证 GitHub 构建来源证明。可用已登录的 GitHub CLI 运行 `gh attestation verify MihomoAIRoute-v0.8.7-win-x64.zip --repo exfeitu/MihomoAIRoute`。应用内更新仍使用 HTTPS、摘要和包结构校验，不自动验证来源证明。
 
 [项目许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [安全反馈](SECURITY.md) · [参与开发](CONTRIBUTING.md) · [更新记录](CHANGELOG.md)。解压版请查阅 LICENSE.txt、node-LICENSE.txt 和 yaml-LICENSE.txt，独立更新器使用 `--license` 查看内嵌许可。
 
@@ -147,7 +147,8 @@ if ($LASTEXITCODE -eq 0) { .\airoute.exe start }
 
 ### 统计口径、迁移与已知限制
 
-- **增量统计与核对**：每隔约 0.5 秒采样 `/connections`，按连接字节增量累计，约每 8 秒批量写入本机 SQLite（`<安装目录>\data\meter.sqlite`，WAL 模式，默认保留 90 天，可自定义）。采样间隙结束的短连接及总计数差额归入 **未归属**，不虚构归属。
+- **采样间隔**可在「流量统计 → 预算设置」调整，保存即生效。默认自适应，前台查看流量页时约每 0.5 秒采样，后台通常每秒一次。后台上下行合计持续 30 秒不超过 4 KiB/s 后改为每 3 秒，连续 60 秒没有流量后改为每 5 秒。检测到速率超过阈值后恢复每秒一次。也可固定为 0.5 至 5 秒，每 0.5 秒一档。固定间隔不随页面切换而改变。
+- **增量统计与核对**通过本机管道读取 `/connections`，按连接字节增量累计，每隔至少 8 秒在采样后批量写入本机 SQLite（`<安装目录>\data\meter.sqlite`，WAL 模式，默认保留 90 天，可自定义）。查报表、导出、暂停和退出时也会写入。间隔越长，越多短连接可能在两次采样间结束，无法确定归属的总计数差额记为 **未归属**。
 - **直连与代理分离**：`DIRECT` / `COMPATIBLE` 流量单独计入直连总量，不计入代理消耗与订阅预算。
 - **进程补充识别**：当 Mihomo 未返回进程路径时，程序通过 Windows 原生 TCP/UDP 连接表（`GetExtendedTcpTable` / `GetExtendedUdpTable`）与进程查询补充识别 Antigravity、Codex、ChatGPT、Chrome/Edge/Firefox、Steam、VS Code 等应用；仍无法识别的代理连接标记为“未知应用”。
 - **节点倍率与别名**：自动识别节点名称中的 `0.1x`、`0.5倍`、`2倍率`、`×1.5` 等倍率（未标注按 `1×`），分别展示真实传输量与预估扣费流量；同一节点（相同协议/地址/端口）存在多个显示名称时自动归一。

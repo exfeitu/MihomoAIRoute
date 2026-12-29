@@ -413,6 +413,15 @@ class Preview : RouteTray {
         ClientSize=Ui.Size(1080,740);Data(42);
         Call("SelectTab",2);
         var panel=Read<TrafficPanel>("trafficPanel");
+        OnActivated(EventArgs.Empty);
+        Require(Read<bool>("viewingTraffic"),"foreground ledger should request fast sampling");
+        OnDeactivate(EventArgs.Empty);
+        Require(!Read<bool>("viewingTraffic"),"inactive ledger should release fast sampling");
+        OnActivated(EventArgs.Empty);
+        Call("SelectTab",0);
+        Require(!Read<bool>("viewingTraffic"),"rankings should release fast sampling");
+        Call("SelectTab",2);
+        Require(Read<bool>("viewingTraffic"),"returning to ledger should restore fast sampling");
         var reportJson=new JavaScriptSerializer().Serialize(new {
             since=1798000000,step=3600,activeSub="主订阅 120G",status="running",paused=false,
             downSpeed=2457600,upSpeed=184320,filteredTotal=1610612736L,
@@ -880,6 +889,10 @@ class Preview : RouteTray {
                 alerts.PerformClick();
                 Require(alerts.Active && d.Result.alertsEnabled && !settings.alertsEnabled,"notification switch draft");
                 var type=typeof(TrafficSettingsSheet);
+                var sampling=(PaperSelect)type.GetField("samplingSelect",Flags).GetValue(d);
+                var intervals=(List<string>)type.GetField("samplingOptions",Flags).GetValue(d);
+                Require(sampling.SelectedValue==intervals[0] && intervals.Count==11,"adaptive sampling default");
+                sampling.SelectedValue=intervals[5];
                 var sub=(PaperSelect)type.GetField("subSelect",Flags).GetValue(d);
                 var mode=(PaperSelect)type.GetField("modeSelect",Flags).GetValue(d);
                 var reset=(TextBox)type.GetField("subResetBox",Flags).GetValue(d);
@@ -894,6 +907,15 @@ class Preview : RouteTray {
                 d.AcceptButton.PerformClick();
                 Require(d.Result.subscriptions["主订阅 120G"].resetDay==31 && !settings.subscriptions["主订阅 120G"].resetDay.HasValue,"monthly draft");
                 Require(d.Result.subscriptions["备用订阅"].billingMode=="usage" && !d.Result.subscriptions["备用订阅"].resetDay.HasValue,"usage draft");
+                Require(d.Result.sampleIntervalMs==2500 && settings.sampleIntervalMs==0,"fixed sampling draft");
+                using(var reopen=new TrafficSettingsSheet(d.Result,null)){
+                    Open(reopen);
+                    var choice=(PaperSelect)type.GetField("samplingSelect",Flags).GetValue(reopen);
+                    Require(choice.SelectedValue==intervals[5],"fixed sampling not restored");
+                    choice.SelectedValue=intervals[0];
+                    reopen.AcceptButton.PerformClick();
+                    Require(reopen.Result.sampleIntervalMs==0 && d.Result.sampleIntervalMs==2500,"return to adaptive");
+                }
             }
         }catch(Exception ex){Console.Error.WriteLine(ex);Environment.ExitCode=1;}
     }

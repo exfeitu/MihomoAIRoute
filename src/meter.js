@@ -1,12 +1,10 @@
 // 流量账本的入口。沿 loop → sample → flush 看数据怎么写入，沿 query 看界面怎么取数。
 const path = require("node:path");
 const labels = require("./meter_labels");
-const {
-  ProfileReader,
-  findMihomoPipe,
-  fetchConnections,
-} = require("./meter_source");
+const source = require("./meter_source");
+const { ProfileReader } = source;
 const { TrafficCounter } = require("./meter_counter");
+const { SamplingPace, MAX_GAP_SEC } = require("./meter_sampling");
 const {
   localDay,
   openDb,
@@ -43,13 +41,14 @@ class TrafficMeter {
     this.db = openDb(this.dbPath);
     this.settings = loadSettings(this.settingsPath);
     this.counter = new TrafficCounter();
+    this.pace = new SamplingPace();
     this.profile = new ProfileReader(this.party);
     this.alerts = new AlertEngine();
     this.paused = process.env.AIROUTE_RESTORE_METER_PAUSE === "1";
     this.stopped = false;
     this.state = "waiting";
     this.pipe = null;
-    this.spanSec = 0;
+    this.spanMs = 0;
     this.prevOkSec = 0;
     this.lastSaveSec = 0;
     this.lastEmitSec = 0;
@@ -76,7 +75,24 @@ class TrafficMeter {
   scheduleNext(delayMs) {
     if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.loop(), delayMs);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      return this.loop();
+    }, delayMs);
+  }
+
+  setViewing(active) {
+    if (this.pace.viewing === active) return;
+    this.pace.viewing = active;
+    if (!this.settings.sampleIntervalMs) this.adjustTimer();
+  }
+
+  adjustTimer() {
+    // 正在读取时没有待执行的 timer，本轮结束后自然采用新间隔。
+    if (!this.timer || this.paused || this.state !== "running") return;
+    const delay = this.pace.delay(this.settings.sampleIntervalMs);
+    const elapsed = Math.max(0, Date.now() - this.prevOkSec * 1000);
+    this.scheduleNext(Math.max(0, delay - elapsed));
   }
 
   // 等本轮读取和归属完成才安排下一轮，避免两次异步采样同时修改同一份基线。
@@ -93,39 +109,48 @@ class TrafficMeter {
       return;
     }
 
+    const counter = this.counter;
+    const outdated = () => this.stopped || counter !== this.counter;
     try {
       if (nowSec - this.lastProfileSec >= 2 || !this.profile.ok) {
         this.profile.read();
         this.lastProfileSec = nowSec;
       }
-      if (!this.pipe) this.pipe = findMihomoPipe();
+      if (!this.pipe) this.pipe = source.findMihomoPipe();
       if (!this.pipe)
         throw Object.assign(new Error("no_pipe"), { code: "ENOENT" });
-      const snap = await fetchConnections(this.pipe);
-      await this.counter.sample(snap, this.profile.name, nowSec, {
+      const snap = await source.fetchConnections(this.pipe);
+      if (outdated()) return;
+      const bytes = await counter.sample(snap, this.profile.name, nowSec, {
         nodeAliases: this.profile.nodeAliases,
         resolvePorts: this.resolvePorts,
         onDelta: this.settings.alertsEnabled
-          ? (app, dd, du, ms) => this.alerts.recordDelta(app, dd, du, ms)
+          ? (app, dd, du, ms) => {
+              // 等待 Windows 返回端口归属时，用户可能已经暂停采集或关闭了提醒。
+              if (!outdated() && this.settings.alertsEnabled)
+                this.alerts.recordDelta(app, dd, du, ms);
+            }
           : null,
       });
-      if (
-        this.prevOkSec > 0 &&
-        nowSec > this.prevOkSec &&
-        nowSec - this.prevOkSec < 5
-      ) {
-        this.spanSec += nowSec - this.prevOkSec;
-      }
+      if (outdated()) return;
+      // 5 秒档还需算入管道和端口查询耗时。超过 15 秒与计数器一样视为时钟跳变。
+      const elapsed = this.prevOkSec ? nowSec - this.prevOkSec : 0;
+      if (elapsed > 0 && elapsed <= MAX_GAP_SEC)
+        this.spanMs += Math.round(elapsed * 1000);
+      this.pace.observe(nowSec, elapsed, bytes);
       this.prevOkSec = nowSec;
       this.state = "running";
-    } catch (err) {
-      this.state =
-        err && (err.code === "ENOENT" || err.message === "no_pipe")
-          ? "waiting"
-          : "waiting";
+    } catch {
+      if (outdated()) return;
+      this.state = "waiting";
       this.pipe = null;
       this.counter.reset();
+      this.pace.reset();
       this.prevOkSec = 0;
+    } finally {
+      // 暂停期间可能又恢复了采集。丢弃旧结果，仍由正在结束的这一轮启动下一轮。
+      if (!this.stopped && counter !== this.counter)
+        this.scheduleNext(this.paused ? 1000 : 50);
     }
 
     const todayStr = localDay(nowSec);
@@ -150,15 +175,19 @@ class TrafficMeter {
       this.lastEmitSec = nowSec;
     }
 
-    this.scheduleNext(this.state === "running" ? 500 : 3000);
+    this.scheduleNext(this.state === "running"
+      ? this.pace.delay(this.settings.sampleIntervalMs)
+      : 3000);
   }
 
   flush(nowSec = Date.now() / 1000) {
     try {
       this.counter.settle(this.profile.name, nowSec);
       const entries = this.counter.drain();
-      flushPending(this.db, entries, this.spanSec, nowSec);
-      this.spanSec = 0;
+      // coverage 以整秒保存。保留余下的毫秒，避免每批各自取整造成累计偏差。
+      const seconds = Math.floor(this.spanMs / 1000);
+      flushPending(this.db, entries, seconds, nowSec);
+      this.spanMs -= seconds * 1000;
     } catch {}
   }
 
@@ -210,9 +239,12 @@ class TrafficMeter {
   pause() {
     if (this.paused) return;
     this.flush();
-    this.counter.reset();
+    this.counter = new TrafficCounter();
+    this.pace.reset();
+    this.prevOkSec = 0;
     this.paused = true;
     this.state = "paused";
+    if (this.timer) this.scheduleNext(1000);
     this.emitStatus();
   }
 
@@ -221,7 +253,7 @@ class TrafficMeter {
     this.paused = false;
     this.counter.reset();
     this.state = "waiting";
-    this.scheduleNext(50);
+    if (this.timer) this.scheduleNext(50);
   }
 
   // 报表和 CSV 都先把最新增量写入数据库，不能像首页那样再加一遍内存中的数据。
@@ -253,11 +285,13 @@ class TrafficMeter {
 
   updateSettings(newSettings) {
     const wasEnabled = this.settings.alertsEnabled;
+    const wasInterval = this.settings.sampleIntervalMs;
     this.settings = saveSettings(this.settingsPath, {
       ...this.settings,
       ...newSettings,
     });
     if (wasEnabled && !this.settings.alertsEnabled) this.alerts = new AlertEngine();
+    if (wasInterval !== this.settings.sampleIntervalMs) this.adjustTimer();
     try {
       pruneDb(this.db, this.settings.retentionDays);
     } catch {}

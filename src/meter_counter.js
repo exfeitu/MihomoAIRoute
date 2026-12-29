@@ -9,6 +9,8 @@ const {
   classifyRoute,
 } = require("./meter_labels");
 
+const { MAX_GAP_SEC } = require("./meter_sampling");
+
 class TrafficCounter {
   constructor() {
     this.prev = null; // Map<connId, { d, u, info }>
@@ -44,7 +46,7 @@ class TrafficCounter {
 
     const timeJump =
       this.lastSampleMs > 0 &&
-      (nowMs < this.lastSampleMs || nowMs - this.lastSampleMs > 15000);
+      (nowMs < this.lastSampleMs || nowMs - this.lastSampleMs > MAX_GAP_SEC * 1000);
     const reset =
       this.total === null ||
       current[0] < this.total[0] ||
@@ -182,9 +184,15 @@ class TrafficCounter {
       this.balance[0] += current[0] - this.total[0] - addedD;
       this.balance[1] += current[1] - this.total[1] - addedU;
     }
+    // 空闲判定也要包含已结束的短连接。两个来源取较大值，仅用于调频，不重复入账。
+    const bytes = reset ? null : Math.max(
+      addedD + addedU,
+      current[0] - this.total[0] + (current[1] - this.total[1]),
+    );
     this.prev = fresh;
     this.total = current;
     this.lastSampleMs = nowMs;
+    return bytes;
   }
 
   // 只把正差额记成“未归属”。负差额留给下一次抵扣，不能凭空扣某个应用的流量。

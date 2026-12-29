@@ -70,6 +70,7 @@ partial class RouteTray : Form {
     MonitorUpdate current = new MonitorUpdate();
     MeterStatus meterStatus = new MeterStatus();
     MeterSettings meterSettings = new MeterSettings();
+    bool panelActive, viewingTraffic;
     Process child;
     bool exitRequested, paused, stopped, meterPaused, silentStart, userPickedTab;
     int activePage; // 0 = nodes, 1 = history, 2 = traffic
@@ -126,6 +127,10 @@ partial class RouteTray : Form {
         trafficPanel.OnExportCsv = SendMeterExportCsv;
         trafficPanel.OnOpenSettings = OpenTrafficSettings;
         trafficPanel.OnToggleAutoRefresh = SaveAutoRefresh;
+        Activated += (s,e) => { panelActive = true; SyncTrafficView(); };
+        Deactivate += (s,e) => { panelActive = false; SyncTrafficView(); };
+        Resize += (s,e) => SyncTrafficView();
+        trafficPanel.VisibleChanged += (s,e) => SyncTrafficView();
 
         empty = Theme.Label(this, "正在读取监测状态…", Theme.Body, Theme.Quiet);
         empty.TextAlign = ContentAlignment.MiddleCenter;
@@ -342,6 +347,14 @@ partial class RouteTray : Form {
         msg["reqId"] = nextReqId++;
         msg["settings"] = meterSettings;
         SendJson(msg);
+    }
+
+    // 只在前台查看流量页时请求高频采样。报表查询、导出和自动刷新不改变采样档位。
+    void SyncTrafficView(bool force = false) {
+        bool active = panelActive && trafficPanel.Visible && WindowState != FormWindowState.Minimized;
+        if (!force && active == viewingTraffic) return;
+        viewingTraffic = active;
+        SendJson(new { cmd = "meter_view", active = active });
     }
 
     void SaveAutoRefresh(bool enabled) {

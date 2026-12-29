@@ -49,6 +49,7 @@ partial class RouteTray {
             return;
         }
         SendJson(new {cmd="meter_settings_get", reqId=nextReqId++});
+        SyncTrafficView(true); // 新后台没有上一个进程的界面状态。
         if (first && !silentStart) {
             if (generated) ImportGuide();
             else Rebind();
