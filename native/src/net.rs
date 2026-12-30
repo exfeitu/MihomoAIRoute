@@ -54,6 +54,55 @@ pub fn capture(mut cmd: Command, timeout: u64) -> Result<Value> {
         thread::sleep(Duration::from_millis(20));
     }
 }
+// 多个探测同时连接时，内核可能来不及创建下一个管道实例。
+// 只重试尚未连接的打开操作，不能重放已经写出的配置请求。
+fn open_pipe_with_retry<T>(mut open: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let busy = windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32;
+    for delay in [5, 10, 20, 40, 80, 160, 160, 160] {
+        match open() {
+            Err(e) if e.raw_os_error() == Some(busy) => thread::sleep(Duration::from_millis(delay)),
+            result => return result,
+        }
+    }
+    open()
+}
+
+#[cfg(test)]
+mod pipe_tests {
+    use super::open_pipe_with_retry;
+    use std::io::Error;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
+
+    #[test]
+    fn transient_busy_recovers() {
+        let mut attempts = 0;
+        let result = open_pipe_with_retry(|| {
+            attempts += 1;
+            if attempts < 3 {
+                Err(Error::from_raw_os_error(ERROR_PIPE_BUSY as i32))
+            } else {
+                Ok(42)
+            }
+        });
+        assert_eq!(result.unwrap(), 42);
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn permanent_errors_are_bounded() {
+        for (code, expected) in [(ERROR_ACCESS_DENIED, 1), (ERROR_PIPE_BUSY, 9)] {
+            let mut attempts = 0;
+            let err = open_pipe_with_retry(|| {
+                attempts += 1;
+                Err::<(), _>(Error::from_raw_os_error(code as i32))
+            })
+            .unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(code as i32));
+            assert_eq!(attempts, expected);
+        }
+    }
+}
+
 fn request(a: &Value) -> Result<Value> {
     let pipe = a[0].as_str().unwrap_or("");
     let uri = a[1].as_str().unwrap_or("");
@@ -72,7 +121,7 @@ fn request(a: &Value) -> Result<Value> {
         ensure!(uri == "/configs?force=false");
         ("PUT", a[2].to_string())
     };
-    let mut f = fs::OpenOptions::new().read(true).write(true).open(pipe)?;
+    let mut f = open_pipe_with_retry(|| fs::OpenOptions::new().read(true).write(true).open(pipe))?;
     write!(f,"{verb} {uri} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{data}",data.len())?;
     let mut reader = BufReader::new(f.take(64 * 1024 * 1024));
     let line = |r: &mut BufReader<_>| -> Result<String> {
