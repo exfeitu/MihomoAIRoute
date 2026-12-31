@@ -237,7 +237,8 @@ globalThis.routeNative = {
     const config = JSON.stringify(isolatedConfig(lines));
     await task("isolate", opts.core, config, ports);
     try {
-      return await action(lines, async (r, key) => {
+      return await action(lines, async (r, key, tlsOnly = false) => {
+        if (tlsOnly) return task("probe_tls", r.port, r.tag, endpoints[key]);
         const result = await task("probe", r.port, r.tag, endpoints[key]);
         if (!result) return { ok: false, reason: "连接失败" };
         const { code, url, ms, body } = result;

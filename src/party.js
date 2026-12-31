@@ -429,7 +429,10 @@ async function commit(
     atomic(opts.db, JSON.stringify(state));
     return;
   }
-  const previous = protection ? await protection.checkExit(call, state) : null;
+  // 普通本地规则保存必须保留出口。应急切换则核对原选中节点，写入后再验证目标链路。
+  const expected =
+    protection?.switchTo ??
+    (protection ? await protection.checkExit(call, state) : null);
   snap.guard();
   const folder = fs.mkdtempSync(
     path.join(
@@ -455,6 +458,7 @@ async function commit(
       );
     fs.copyFileSync(opts.profiles, path.join(folder, "profile.yaml"));
   }
+  if (protection?.beforeSwitch) await protection.beforeSwitch();
   snap.guard();
   // 单个文件的原子替换无法保证三个文件同时成功。先记下备份位置和预期内容，
   // 写入过程中若意外退出，下次 tick 会先处理这份 pending.json。
@@ -484,7 +488,7 @@ async function commit(
     await reload(opts, call);
     await sleep(1100);
     await verify(cfg, call, state.localOwned);
-    if (protection && (await protection.checkExit(call, state)) !== previous)
+    if (protection && (await protection.checkExit(call, state)) !== expected)
       throw Error("localExit");
     if (snap.checkSources) snap.checkSources();
     watchdog();

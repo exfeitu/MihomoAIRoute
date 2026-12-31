@@ -109,7 +109,13 @@ test("watch skips idle snapshots and responds immediately to IPC edits without r
   ];
   fs.writeFileSync(
     opts.db,
-    JSON.stringify({ groups: ["Test"], records: [], results, full: at(25, 3) }),
+    JSON.stringify({
+      groups: ["Test"],
+      records: [],
+      geminiRegions: [],
+      results,
+      full: at(25, 3),
+    }),
   );
   const sent = [],
     scans = [];
@@ -125,6 +131,11 @@ test("watch skips idle snapshots and responds immediately to IPC edits without r
     scans.push(batch.length);
     return results.slice(0, batch.length);
   });
+  const health = t.mock.fn(async () => undefined);
+  t.mock.method(require("../src/antigravity"), "monitor", () => ({
+    check: health,
+    reset() {},
+  }));
   const { run } = require("../src/engine");
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: at(25, 8, 58) });
   const advance = async (ms) => {
@@ -142,8 +153,10 @@ test("watch skips idle snapshots and responds immediately to IPC edits without r
   assert.equal(snapshot.mock.callCount(), 1);
   await advance(60000);
   assert.equal(snapshot.mock.callCount(), 1);
+  assert.equal(health.mock.callCount(), 0);
   await advance(60000);
   assert.equal(snapshot.mock.callCount(), 2);
+  assert.equal(health.mock.callCount(), 1);
   assert.deepEqual(scans, []);
   const rule = { mode: "cron", value: "1 9 * * *" };
   assert.equal(send("preview", "top", rule).times.length, 3);
@@ -157,6 +170,7 @@ test("watch skips idle snapshots and responds immediately to IPC edits without r
   send("save", "full", { mode: "interval", unit: "minutes", value: "1" });
   await advance(60000);
   assert.deepEqual(scans, [1]);
+  assert.equal(health.mock.callCount(), 1);
   input.emit("line", "resume");
   await advance(0);
   assert.deepEqual(scans, [1, 2]);

@@ -8,6 +8,11 @@ const endpoints = {
   app: "https://gemini.google.com/app?hl=zh-CN",
   login: "https://accounts.google.com/",
   static: "https://www.gstatic.com/generate_204",
+  oauth: "https://oauth2.googleapis.com/",
+  model: "https://daily-cloudcode-pa.googleapis.com/",
+  gemini: "https://gemini.google.com/",
+  antigravity: "https://antigravity.google/",
+  gpt: "https://chatgpt.com/",
 };
 async function freePort(used) {
   for (;;) {
@@ -46,7 +51,14 @@ function isolatedConfig(lines) {
 async function isolated(opts, rows, action) {
   if (!rows.length) return [];
   if (globalThis.routeNative)
-    return routeNative.scan(opts, rows, action, isolatedConfig, endpoints, classify);
+    return routeNative.scan(
+      opts,
+      rows,
+      action,
+      isolatedConfig,
+      endpoints,
+      classify,
+    );
   const used = new Set(),
     lines = [];
   for (const [i, r] of rows.entries())
@@ -105,12 +117,24 @@ async function isolated(opts, rows, action) {
       lines.some((r) => !ready.has(r.port))
     )
       throw new Error("isolation");
-    const request = async (r, key) => {
+    // 与 Rust 检测后台一样，监听日志出现后再等内核完成初始化。
+    await sleep(500);
+    const request = async (r, key, tlsOnly = false) => {
       if (failed || child.exitCode !== null || child.killed)
         throw new Error("stopped");
       const url = endpoints[key],
         id = r.tag + "/" + new URL(url).hostname;
       const start = trace.get(id) || 0;
+      if (tlsOnly) {
+        const result = await require("./local-guard").handshake(
+          r.port,
+          new URL(url).hostname,
+        );
+        await sleep(60);
+        if ((trace.get(id) || 0) <= start || failed || child.exitCode !== null)
+          return { ok: false };
+        return result;
+      }
       const args = [
         "-q",
         "--proxy",
@@ -340,4 +364,4 @@ async function scan(opts, rows, progress = () => {}, cancel = () => false) {
     return results;
   });
 }
-module.exports = { classify, isolatedConfig, measure, scan };
+module.exports = { classify, isolatedConfig, isolated, measure, scan };

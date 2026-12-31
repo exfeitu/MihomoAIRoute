@@ -132,6 +132,9 @@ impl Isolation {
             };
             if ready {
                 fs::remove_file(file)?;
+                // 端口日志早于 provider 初始化完成，给新进程留出启动缓冲。
+                thread::sleep(Duration::from_millis(500));
+                ensure!(child.try_wait()?.is_none());
                 return Ok(iso);
             }
             thread::sleep(Duration::from_millis(100));

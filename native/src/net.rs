@@ -179,6 +179,61 @@ fn bounded<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 'static) 
     }
 }
 
+fn tunnel(port: u16, name: &str) -> Result<TcpStream> {
+    ensure!(name
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c)));
+    let timeout = Duration::from_secs(8);
+    let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), timeout)?;
+    s.set_read_timeout(Some(timeout))?;
+    s.set_write_timeout(Some(timeout))?;
+    write!(s, "CONNECT {name}:443 HTTP/1.1\r\nHost: {name}:443\r\n\r\n")?;
+    let mut response = Vec::new();
+    while !response.ends_with(b"\r\n\r\n") {
+        ensure!(response.len() < 8192);
+        let mut b = [0];
+        s.read_exact(&mut b)?;
+        response.push(b[0]);
+    }
+    ensure!(response.starts_with(b"HTTP/1.1 200") || response.starts_with(b"HTTP/1.0 200"));
+    Ok(s)
+}
+
+// Schannel 会包装底层 I/O 错误。在读取握手数据时记录真正的套接字超时，
+// 避免把证书拒绝、代理鉴权或连接被重置当成接口持续超时。
+struct HandshakeSocket {
+    stream: TcpStream,
+    timeout: bool,
+}
+impl Read for HandshakeSocket {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let r = self.stream.read(buf);
+        if let Err(e) = &r {
+            self.timeout = matches!(
+                e.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            );
+        }
+        r
+    }
+}
+impl Write for HandshakeSocket {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(b)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+fn probe_tls(port: u16, name: &str) -> Result<Value> {
+    let mut socket = HandshakeSocket {
+        stream: tunnel(port, name)?,
+        timeout: false,
+    };
+    let ok = TlsConnector::new()?.connect(name, &mut socket).is_ok();
+    Ok(json!({"ok":ok,"timeout":!ok && socket.timeout}))
+}
+
 impl Network {
     pub fn sync(&self, op: &str, a: &Value) -> Result<Value> {
         match op {
@@ -222,25 +277,8 @@ impl Network {
             }
             "resolve" => crate::ports::resolve(&a[0]),
             "tls" => {
-                ensure!(name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c)));
-                let timeout = Duration::from_secs(8);
-                let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), timeout)?;
-                s.set_read_timeout(Some(timeout))?;
-                s.set_write_timeout(Some(timeout))?;
+                let s = tunnel(port, name)?;
                 let local = s.local_addr()?.port();
-                write!(s, "CONNECT {name}:443 HTTP/1.1\r\nHost: {name}:443\r\n\r\n")?;
-                let mut response = Vec::new();
-                while !response.ends_with(b"\r\n\r\n") {
-                    ensure!(response.len() < 8192);
-                    let mut b = [0];
-                    s.read_exact(&mut b)?;
-                    response.push(b[0]);
-                }
-                ensure!(
-                    response.starts_with(b"HTTP/1.1 200") || response.starts_with(b"HTTP/1.0 200")
-                );
                 let tls = TlsConnector::new()?.connect(name, s)?;
                 self.tls.lock().unwrap().insert(local, tls);
                 Ok(json!(local))
@@ -266,7 +304,7 @@ impl Network {
                 *self.probe.lock().unwrap() = Some(iso);
                 Ok(Value::Null)
             }
-            "probe" => {
+            "probe" | "probe_tls" => {
                 let check = || {
                     self.probe
                         .lock()
@@ -276,6 +314,19 @@ impl Network {
                         .count(a)
                 };
                 let start = check()?;
+                if op == "probe_tls" {
+                    let host = a[2]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim_start_matches("https://")
+                        .trim_end_matches('/');
+                    let result = probe_tls(port, host).unwrap_or_else(|_| json!({"ok":false}));
+                    thread::sleep(Duration::from_millis(60));
+                    if check()? <= start {
+                        return Ok(json!({"ok":false}));
+                    }
+                    return Ok(result);
+                }
                 let r =
                     crate::probe::fetch(port, a[2].as_str().unwrap_or("")).unwrap_or(Value::Null);
                 if !r.is_null() {

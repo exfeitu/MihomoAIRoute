@@ -5,6 +5,7 @@ const { isDeepStrictEqual: eq } = require("node:util");
 const { createHash } = require("node:crypto");
 const hash = (body) => createHash("sha256").update(body).digest("hex");
 const groups = (c) => c["proxy-groups"] || [];
+const switchCooldown = 15 * 60000;
 // 节点 id 用来对应历史成绩，revision 对整个节点配置取摘要。即使名字和地址没变，
 // 只要配置有变化，旧成绩也要重新验证。
 const inventory = (cfg) => {
@@ -89,7 +90,9 @@ function reorderGemini(rows, state, order) {
       throw Error("stale");
     return { ...record, priority, pageOK: priority };
   });
-  return { ...state, geminiRegions: order, records };
+  const next = { ...state, geminiRegions: order, records };
+  delete next.antigravitySwitch;
+  return next;
 }
 
 // 探测是并发的，结果顺序不可靠。先验证批次完整，再按 id 覆盖缓存，最后按当前订阅取回仍存在的节点。
@@ -110,6 +113,20 @@ function merge(rows, state, job, updates, now = Date.now()) {
   const ai = ids(results.filter((x) => x.ai));
   const order = state.geminiRegions ?? [];
   const priority = rankGemini(results, order);
+  // 后台复测可能紧跟应急切换。冷却期内只保留仍合格、配置未变的目标节点。
+  const recent = state.antigravitySwitch;
+  if (
+    recent &&
+    now >= recent.at &&
+    now - recent.at < switchCooldown &&
+    priority.includes(recent.to) &&
+    rows.some(
+      (r) => r.id === recent.to && state.revisions?.[r.id] === r.revision,
+    )
+  ) {
+    priority.splice(priority.indexOf(recent.to), 1);
+    priority.unshift(recent.to);
+  }
   // 公共探针同时异常时，拒绝用一个不可信的批次清空已有候选。
   // 只保护配置完全相同的已验证节点。明确的地区限制、验证码或节点变更不能借此放行。
   const previous =
@@ -237,6 +254,7 @@ function safeLabel(n) {
     : "已隐藏";
 }
 module.exports = {
+  switchCooldown,
   addedRules,
   managed,
   scriptFor,

@@ -18,6 +18,7 @@ const {
   rollback,
 } = require("./party");
 const { scan } = require("./probe");
+const antigravity = require("./antigravity");
 const { ScheduleBook, keys } = require("./schedule");
 const { connectMeter } = require("./meter_ipc");
 // 对外只传稳定的原因码与固定文案，不能把路径、节点或脚本内容带入 CLI。
@@ -134,6 +135,8 @@ function view(state, rows) {
 // watch 驻留并接收托盘指令，其他运行命令只调用一次 tick。
 // send 由入口传入，测试可在内存中收集消息，无需启动 Windows 窗口。
 async function run(opts, command, send) {
+  const health = antigravity.monitor();
+  let nextHealth = Date.now() + antigravity.interval;
   let busy = false,
     closing = false,
     paused = command === "watch" && process.env.AIROUTE_RESTORE_PAUSE === "1",
@@ -155,7 +158,10 @@ async function run(opts, command, send) {
   function arm() {
     clearTimeout(timer);
     if (!book || closing || paused || busy) return;
-    const at = Math.max(backoff, refresh ? 0 : book.next());
+    const at = Math.max(
+      backoff,
+      refresh ? 0 : Math.min(book.next(), nextHealth),
+    );
     if (Number.isFinite(at)) {
       // 最多等一分钟就重新看时钟，应对休眠或校时；tick 会先判断是否真的到期。
       timer = setTimeout(
@@ -172,7 +178,8 @@ async function run(opts, command, send) {
     if (
       !manual &&
       (Date.now() < backoff ||
-        (!refresh && (!book || book.next() > Date.now())))
+        (!refresh &&
+          (!book || (book.next() > Date.now() && nextHealth > Date.now()))))
     ) {
       arm();
       return;
@@ -238,6 +245,50 @@ async function run(opts, command, send) {
         return;
       }
       if (!job) {
+        if (!manual && book && Date.now() >= nextHealth) {
+          const now = Date.now();
+          nextHealth = now + antigravity.interval;
+          const cancel = () => closing || paused;
+          emit("正在检查 Antigravity 连通性");
+          const change = await health.check({
+            now,
+            opts,
+            snap,
+            state,
+            api,
+            ps,
+            cancel,
+          });
+          if (change && !cancel()) {
+            const { next, selected, target, kind } = change;
+            emit("正在核验 Antigravity 备用出口");
+            await commit(opts, snap, next, api, undefined, {
+              ...require("./local-guard"),
+              switchTo: target,
+              beforeSwitch: async () => {
+                const current = await verify(
+                  snap.runtime,
+                  api,
+                  state.localOwned,
+                );
+                if (
+                  cancel() ||
+                  current[managed[0]]?.now !== selected ||
+                  current[target]?.alive === false
+                )
+                  throw Error("changed");
+              },
+            });
+            display = {
+              ...view(next, snap.rows),
+              gemini: safeLabel(target),
+              ai: next.gpt !== false ? safeLabel(target) : "GPT 未接管",
+            };
+            busy = false;
+            emit("已更新 · Antigravity " + kind);
+            return;
+          }
+        }
         busy = false;
         emit(
           manual && task === "check"
@@ -285,6 +336,7 @@ async function run(opts, command, send) {
         backoff = Date.now() + 1500;
       }
     } catch (e) {
+      health.reset();
       busy = false;
       const key = e.bindingCode || e.message;
       const guide = Object.hasOwn(guidance, key) && guidance[key];
@@ -461,6 +513,7 @@ async function run(opts, command, send) {
       return;
     }
     if (cmd === "pause") {
+      health.reset();
       paused = true;
       clearTimeout(timer);
       emit("已暂停 · 当前检测结束后丢弃未应用结果");

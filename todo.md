@@ -1,3 +1,13 @@
+# 已实现（v0.10.2）｜Antigravity 登录或模型接口持续超时时自动切换节点
+
+2026-12-31 15:27，Antigravity 的登录和模型请求都命中了 `AI Route·统一出口`。刷新凭据时，`oauth2.googleapis.com` 的 TLS 握手超时，界面提示 `Error Loading Models`。15:55 同一节点认证成功，应用再次请求模型列表。现有日志无法确认故障期间的健康检查结果。
+
+- [x] 保留 gstatic 204 检查。监测开启且绑定有效时，后台每 120 秒读取统一出口当前选中的节点，在隔离内核按同一份节点配置对 `oauth2.googleapis.com` 和 `daily-cloudcode-pa.googleapis.com` 做无凭据 TLS 握手。只检查已接管的域名，保留直连、拒绝和进程边界。
+- [x] 同一节点的同一接口连续 3 次握手超时才复测备用，每轮最多 3 个。备用必须已合格，并通过受管接口、Gemini、Antigravity、已接管的 GPT 和 gstatic 204 检查。提交前再确认原节点仍然超时。切换后验证统一出口，不符则回滚。检测历史记录原因，自动切换冷却 15 分钟。已有连接不强制断开。
+- [x] 隔离验收通过。测试内核两节点均返回 204，注入持续超时后六个目标的新请求从 A 转至 B。短暂超时恢复后仍走 A，模拟切换后核验不符则回到 A。另用本地假代理实测 TLS 超时、恢复及代理鉴权失败。见 `test/antigravity.test.js`、`test/egress.test.js`、`test/schedule.test.js`、`native/src/tests.rs`。
+
+隔离探测验证相同节点配置的连通性。节点若动态分配公网 IP，不保证每条连接 IP 相同。验收未登录真实账号或验证模型权限。
+
 # 待办｜手动指定 Gemini 和 Antigravity 相关网址的代理节点
 
 - [ ] 支持分别配置 Gemini 和 Antigravity 的相关网址，为每个网址或一组网址手动选择要使用的代理节点。未手动指定的网址继续沿用现有自动分流策略。

@@ -11,11 +11,14 @@ const { setTimeout: sleep } = require("node:timers/promises");
 const { inventory, merge, proposed, managed } = require("../src/plan");
 const host = "127.0.0.1";
 async function endpoint(label) {
-  let healthy = true;
+  let healthy = true,
+    checks = 0;
   const server = http.createServer((req, res) => {
     if (!healthy) req.socket.destroy();
-    else if (req.url.includes("/test")) res.writeHead(204).end();
-    else res.end(label);
+    else if (req.url.includes("/generate_204")) {
+      checks++;
+      res.writeHead(204).end();
+    } else res.end(label);
   });
   server.on("connect", (req, socket) => {
     socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
@@ -25,6 +28,7 @@ async function endpoint(label) {
   await once(server, "listening");
   return {
     port: server.address().port,
+    checks: () => checks,
     fail: () => {
       healthy = false;
     },
@@ -58,7 +62,7 @@ function request(port, target) {
 const core = process.env.ROUTE_TEST_CORE;
 test(
   "isolated Mihomo sends all three services to A and switches all to B",
-  { skip: !core, timeout: 35000 },
+  { skip: !core, timeout: 60000 },
   async (t) => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "route-exits-"));
     const servers = await Promise.all(["A", "B", "port", "api"].map(endpoint));
@@ -142,23 +146,28 @@ test(
     const owned = require("../src/plan").addedRules(cfg, base);
     // 用本次测试进程代替 Antigravity 访问一个共享接口。其他主机保留原进程条件。
     const shared = "daily-cloudcode-pa.googleapis.com";
-    cfg.rules = cfg.rules.map((line) =>
-      line.includes("," + shared + ")")
-        ? line.replace(
-            "PROCESS-NAME,Antigravity.exe",
-            "PROCESS-NAME," + path.basename(process.execPath),
-          )
-        : line,
-    );
-    const group = cfg["proxy-groups"].at(-1);
-    assert.equal(group.name, managed[0]);
-    Object.assign(group, {
-      url: "http://health.invalid/test",
-      interval: 1,
-      timeout: 500,
-    });
+    const oauth = "oauth2.googleapis.com";
+    const adapted = (input) => {
+      const cfg = structuredClone(input);
+      cfg.rules = cfg.rules.map((line) =>
+        [shared, oauth].some((h) => line.includes("," + h + ")"))
+          ? line.replace(
+              "PROCESS-NAME,Antigravity.exe",
+              "PROCESS-NAME," + path.basename(process.execPath),
+            )
+          : line,
+      );
+      const group = cfg["proxy-groups"].at(-1);
+      assert.equal(group.name, managed[0]);
+      Object.assign(group, {
+        url: "http://www.gstatic.com/generate_204",
+        interval: 1,
+        timeout: 500,
+      });
+      return cfg;
+    };
     const config = path.join(home, "config.yaml");
-    fs.writeFileSync(config, JSON.stringify(cfg));
+    fs.writeFileSync(config, JSON.stringify(adapted(cfg)));
     const child = spawn(core, ["-d", home, "-f", config], {
       cwd: home,
       windowsHide: true,
@@ -183,6 +192,7 @@ test(
       "chatgpt.com",
       "api.openai.com",
       shared,
+      oauth,
     ];
     async function verify(label) {
       // 初次加载分类库需要额外时间，单独为启动留出等待时间。
@@ -201,13 +211,28 @@ test(
       assert.fail("Missing exit " + label + ": " + log);
     }
     await verify("A");
-    // 只读取测试内核的状态，确保实际 /rules 和 /proxies 格式也通过绑定检查。
-    const call = async (url) => {
+    // 只连接本次启动的测试内核。重载时仍替换为本机进程和本地 204 服务。
+    const call = async (url, data) => {
       const response = await fetch("http://" + host + ":" + api.port + url, {
-        headers: { Authorization: "Bearer " + base.secret },
+        headers: {
+          Authorization: "Bearer " + base.secret,
+          "Content-Type": "application/json",
+        },
+        ...(data
+          ? {
+              method: "PUT",
+              body: JSON.stringify({
+                payload: JSON.stringify(
+                  adapted(
+                    require("yaml").parse(fs.readFileSync(data.path, "utf8")),
+                  ),
+                ),
+              }),
+            }
+          : {}),
       });
       assert.ok(response.ok);
-      return response.json();
+      return response.status === 204 ? 204 : response.json();
     };
     const check = () => require("../src/party").verify(cfg, call, owned);
     assert.equal((await check())[managed[0]].now, "JP-1");
@@ -247,6 +272,94 @@ test(
         "unrelated host captured: " + domain,
       );
     }
+    // 核心仍收到两条线路的 204。只注入握手结果和时钟，切换走真实提交、重载和代理请求。
+    const party = require("../src/party"),
+      { monitor, interval } = require("../src/antigravity");
+    const opts = party.paths(home, home);
+    const script = path.join(home, "app.js");
+    Object.assign(state, { id: "fixture", core, localOwned: owned });
+    fs.mkdirSync(path.dirname(opts.runtime));
+    fs.writeFileSync(opts.profiles, JSON.stringify({ current: state.id }));
+    fs.writeFileSync(opts.overrides, "{}");
+    fs.writeFileSync(opts.db, JSON.stringify(state));
+    fs.writeFileSync(opts.runtime, JSON.stringify(cfg));
+    fs.writeFileSync(script, require("../src/plan").scriptFor(state));
+    const snap = { script, base, runtime: cfg, rows, guard() {} };
+    const probe = monitor();
+    let index = 0;
+    async function sample(key) {
+      const ps = await check();
+      return probe.check({
+        state,
+        snap,
+        api: call,
+        ps,
+        opts,
+        cancel: () => false,
+        now: Date.now() + interval * index++,
+        test: async (o, lines, act) =>
+          act(lines, async (r, k) =>
+            r.p.name === "JP-1" && k === key
+              ? { ok: false, timeout: true }
+              : { ok: true },
+          ),
+      });
+    }
+    for (const k of ["oauth", "oauth", null, "model", "model", null])
+      assert.equal(await sample(k), undefined);
+    await verify("A");
+    // 模型持续超时也应切换。如果切换后核对发现出口不符，恢复原配置和排序。
+    for (let i = 0; i < 2; i++) assert.equal(await sample("model"), undefined);
+    const model = await sample("model");
+    assert.equal(model.next.antigravitySwitch.host, shared);
+    let inspected = false;
+    await assert.rejects(
+      party.commit(opts, snap, model.next, call, () => {}, {
+        arm: async () => () => {},
+        switchTo: model.target,
+        checkExit: async () => {
+          if (!inspected) {
+            await verify("B");
+            inspected = true;
+          }
+          return "JP-1";
+        },
+      }),
+      /rollback/,
+    );
+    assert.equal(inspected, true);
+    assert.deepEqual(party.json(opts.db), JSON.parse(JSON.stringify(state)));
+    assert.ok(!fs.existsSync(opts.pending));
+    await verify("A");
+    const before = a.checks();
+    assert.equal(await sample("oauth"), undefined);
+    assert.equal(await sample("oauth"), undefined);
+    const decision = await sample("oauth");
+    assert.equal(decision.target, "JP-2");
+    await party.commit(opts, snap, decision.next, call, () => {}, {
+      arm: async () => () => {},
+      switchTo: decision.target,
+      checkExit: async () => {
+        await verify("B");
+        return (await call("/proxies")).proxies[managed[0]].now;
+      },
+    });
+    await sleep(1300);
+    assert.ok(
+      a.checks() > before && b.checks() > 0,
+      "both proxies still answer gstatic 204",
+    );
+    await verify("B");
+    assert.equal(party.json(opts.db).antigravitySwitch.host, oauth);
+    assert.ok(!fs.existsSync(opts.pending));
+    assert.equal(await request(listener.port, "steamcommunity.com"), "B");
+    assert.equal(
+      await request(listener.port, "steamcontent.com:" + cdn.port),
+      "download",
+    );
+    // 还原测试配置，继续验证原生 fallback。
+    await call("/configs?force=false", { path: config });
+    await verify("A");
     a.fail();
     await sleep(2600);
     await verify("B");

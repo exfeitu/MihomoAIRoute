@@ -12,10 +12,22 @@ const {
 async function probe(call, port, host, selected) {
   if (globalThis.routeNative)
     return routeNative.verifyExit(call, port, host, selected, group);
+  return handshake(port, host, async (local) => {
+    const rows = (await call("/connections")).connections || [];
+    const hit = rows.find(
+      (x) =>
+        x.metadata?.host === host && Number(x.metadata.sourcePort) === local,
+    );
+    if (!hit?.chains.includes(group) || hit.chains[0] !== selected)
+      throw Error("localExit");
+  });
+}
+async function handshake(port, host, verify) {
   const socket = net.connect(port, "127.0.0.1");
   let secure;
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), 12000);
+  let timerExpired = false,
+    timer = setTimeout(() => abort.abort(), 12000);
   socket.on("error", () => {});
   socket.once("close", () => abort.abort());
   const wait = (emitter, event) =>
@@ -33,6 +45,11 @@ async function probe(call, port, host, selected) {
       if (head.length > 8192) throw Error("localExit");
     }
     if (!/^HTTP\/1\.[01] 200 /.test(head)) throw Error("localExit");
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timerExpired = true;
+      abort.abort();
+    }, 8000);
     secure = tls.connect({
       socket,
       servername: host,
@@ -41,13 +58,12 @@ async function probe(call, port, host, selected) {
     secure.on("error", () => {});
     secure.once("close", () => abort.abort());
     await wait(secure, "secureConnect");
-    const rows = (await call("/connections")).connections || [];
-    const hit = rows.find(
-      (x) =>
-        x.metadata?.host === host && Number(x.metadata.sourcePort) === local,
-    );
-    if (!hit?.chains.includes(group) || hit.chains[0] !== selected)
-      throw Error("localExit");
+    clearTimeout(timer);
+    if (verify) await verify(local);
+    return { ok: true };
+  } catch (error) {
+    if (verify) throw error;
+    return { ok: false, timeout: timerExpired };
   } finally {
     clearTimeout(timer);
     secure?.destroy();
@@ -123,4 +139,4 @@ function arm(opts, folder) {
     });
   });
 }
-module.exports = { arm, supervise, checkExit };
+module.exports = { arm, supervise, checkExit, handshake };
