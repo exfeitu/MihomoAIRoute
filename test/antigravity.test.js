@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { monitor, interval, cooldown } = require("../src/antigravity");
+const { monitor, cooldown } = require("../src/antigravity");
+const { retry: interval } = require("../src/health-clock");
 const {
   merge,
   inventory,
@@ -212,10 +213,25 @@ test("watch wakes for health alone, resets on pause and commits once with a chec
     JSON.stringify({ full: off, top: off, check: off }),
   );
   t.mock.method(require("node:readline"), "createInterface", () => input);
-  t.mock.method(require("../src/meter_ipc"), "connectMeter", () => ({
-    meter: {},
-  }));
-  t.mock.method(party, "snapshot", () => snap);
+  let observe,
+    revision = 1;
+  t.mock.method(
+    require("../src/meter_ipc"),
+    "connectMeter",
+    (_o, _send, fn) => {
+      observe = fn;
+      return { meter: {} };
+    },
+  );
+  const snapshots = t.mock.method(party, "snapshot", () => {
+    const version = revision;
+    return {
+      ...snap,
+      guard() {
+        if (revision !== version) throw Error("changed");
+      },
+    };
+  });
   t.mock.method(party, "controller", () => async () => ({ proxies: ps }));
   t.mock.method(party, "verify", async () => ps);
   const commit = t.mock.method(
@@ -238,23 +254,59 @@ test("watch wakes for health alone, resets on pause and commits once with a chec
   });
   const { run } = require("../src/engine");
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
-  async function step() {
-    t.mock.timers.tick(interval);
+  async function step(ms = interval) {
+    t.mock.timers.tick(ms);
     await new Promise((r) => setImmediate(r));
   }
   await run(opts, "watch", (s) => sent.push(s));
+  await step(120000);
+  assert.equal(probe.mock.callCount(), 0);
+  observe({ chains: ["JP-1", group], metadata: { host: "gemini.google.com" } });
+  await step(180000);
   await step();
-  await step();
+  assert.equal(snapshots.mock.callCount(), 1);
   input.emit("line", "pause");
   await step();
   assert.equal(probe.mock.callCount(), 2);
   input.emit("line", "resume");
   await new Promise((r) => setImmediate(r));
-  await step();
+  await step(1800000);
   assert.equal(commit.mock.callCount(), 0);
+  await step();
   await step();
   assert.equal(commit.mock.callCount(), 1);
   assert.equal(sent.at(-1).gemini, "JP-2");
   assert.equal(sent.at(-1).ai, "JP-2");
   assert.equal(sent.at(-1).busy, false);
+  assert.equal(snapshots.mock.callCount(), 3); // 启动、恢复、切换前重读
+  revision++;
+  await step(1800000);
+  assert.equal(snapshots.mock.callCount(), 4);
+  // 第二次超时后，在第三轮仍等待响应时关闭。迟到的结果不能切换出口。
+  await step();
+  const pending = Promise.withResolvers();
+  probe.mock.mockImplementationOnce(async (_opts, rows, act) => {
+    await pending.promise;
+    return act(rows, async (row, k) =>
+      row.p.name === "JP-1" && k === "model" ? timeout : ok,
+    );
+  });
+  await step();
+  assert.equal(sent.at(-1).busy, true);
+  const before = probe.mock.callCount();
+  input.emit(
+    "line",
+    JSON.stringify({
+      cmd: "schedule",
+      action: "save",
+      key: "health",
+      rule: { mode: "off" },
+    }),
+  );
+  pending.resolve();
+  await step(0);
+  assert.equal(commit.mock.callCount(), 1);
+  await step(3600000);
+  assert.equal(probe.mock.callCount(), before);
+  assert.equal(snapshots.mock.callCount(), 4);
 });

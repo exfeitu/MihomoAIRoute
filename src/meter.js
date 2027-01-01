@@ -27,6 +27,7 @@ class TrafficMeter {
     this.home = opts.home;
     this.party = opts.party;
     this.emit = opts.emit;
+    this.onActivity = opts.onActivity;
     this.resolvePorts = opts.resolvePorts || null;
     this.dbPath = path.join(this.home, "meter.sqlite");
     this.settingsPath = path.join(this.home, "meter_settings.json");
@@ -122,6 +123,7 @@ class TrafficMeter {
       const snap = await source.fetchConnections(this.pipe);
       if (outdated()) return;
       const bytes = await counter.sample(snap, this.profile.name, nowSec, {
+        onActivity: this.onActivity,
         nodeAliases: this.profile.nodeAliases,
         resolvePorts: this.resolvePorts,
         onDelta: this.settings.alertsEnabled

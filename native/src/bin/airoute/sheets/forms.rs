@@ -39,6 +39,27 @@ impl App {
                     a.push(field(s, "", format!("choose:{i}")))
                 }
             }
+            "schedule" if TASK[num(&d["task"]) as usize] == "health" => {
+                let v = &d["rule"];
+                a.push(field(
+                    "检测方式",
+                    HEALTH_NAMES[index(&HEALTH, &v["mode"])],
+                    "healthMode",
+                ));
+                match txt(&v["mode"]) {
+                    "interval" => {
+                        a.push(field("间隔秒数", txt(&v["value"]), "healthSeconds"));
+                        a.push(field("允许范围", "30 至 86400 秒", ""));
+                    }
+                    "off" => a.push(field("已停用", "登录和模型接口探测", "")),
+                    _ => {
+                        a.push(field("空闲时", "每 30 分钟", ""));
+                        a.push(field("近期有相关流量", "每 5 分钟", ""));
+                        a.push(field("接口超时", "每 30 秒复核，最多两次", ""));
+                    }
+                }
+                a.push(field("其他监测计划", "不受影响", ""));
+            }
             "schedule" => {
                 let v = &d["rule"];
                 a.push(field("计划类型", MODES[index(&MODE, &v["mode"])], "mode"));
@@ -267,7 +288,7 @@ impl App {
     }
     fn settings_panel(&self, p: &mut Painter) {
         let t = p.t;
-        let h = (self.h - 30).min(548);
+        let h = (self.h - 30).min(594);
         let width = 510.min(self.w - 40);
         let x = (self.w - width) / 2;
         let y = (self.h - h) / 2;
@@ -283,10 +304,25 @@ impl App {
             R(l, y + 43, w, 20),
             "点击时间修改计划，执行一次会立即开始检测。",
         );
-        let step = (h - 132) / 9;
+        let step = (h - 132) / 10;
         for (i, k) in TASK.iter().enumerate() {
             let yy = y + 69 + step * i as i32;
             p.label(R(l, yy, 134, step), NAMES[i]);
+            if *k == "health" {
+                let rule = &self.draft["rules"][k];
+                let label = match txt(&rule["mode"]) {
+                    "interval" => format!("每 {} 秒", txt(&rule["value"])),
+                    "off" => "关闭".into(),
+                    _ => "自适应 · 活跃 5 分钟 / 空闲 30 分钟".into(),
+                };
+                p.btn(
+                    R(l + 132, yy + 3, w - 132, step - 6),
+                    label,
+                    format!("schedule:{i}"),
+                    4,
+                );
+                continue;
+            }
             p.btn(
                 R(l + 132, yy + 3, w - 222, step - 6),
                 rule_text(&self.draft["rules"][k]),
@@ -300,7 +336,7 @@ impl App {
                 0,
             );
         }
-        let line = y + 70 + step * 3;
+        let line = y + 70 + step * TASK.len() as i32;
         p.rect(R(l, line, w, 1), t.line, 0);
         if p.hit(R(l, line + 1, w, step), "login") {
             p.rect(R(l, line + 1, w, step), t.hover, 8)

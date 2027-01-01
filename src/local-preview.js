@@ -299,8 +299,9 @@ function preview(opts, snap, state, live, request = {}) {
       )
     : null;
   const base = transition?.base || snap.base;
-  const cfg = proposed(base, next);
-  const added = addedRules(cfg, base);
+  const planned = proposed(base, next);
+  const added = addedRules(planned, base);
+  const cfg = require("./direct-prefix").restore(planned, snap.prefix);
   next.localOwned = added;
   const hit = (list, r) => {
     const sample =

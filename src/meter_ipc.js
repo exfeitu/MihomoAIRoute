@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const { TrafficMeter } = require("./meter");
 
-function connectMeter(opts, send) {
+function connectMeter(opts, send, onActivity) {
   // Node 发出 resolve_ports，Windows 回传 ports_resolved。慢响应不能拖住后续采样。
   let nextPortReq = 1;
   const portWaiters = new Map();
@@ -27,6 +27,7 @@ function connectMeter(opts, send) {
     });
 
   const meter = new TrafficMeter({
+    onActivity,
     home: opts.home,
     party: opts.party,
     emit: send,

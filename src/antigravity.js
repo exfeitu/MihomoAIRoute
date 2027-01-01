@@ -7,7 +7,7 @@ const {
   switchCooldown: cooldown,
 } = require("./plan");
 const { isolated } = require("./probe");
-const interval = 120000;
+const { retry } = require("./health-clock");
 const hosts = {
   oauth: "oauth2.googleapis.com",
   model: "daily-cloudcode-pa.googleapis.com",
@@ -31,6 +31,7 @@ function monitor() {
     ps,
     cancel,
     now = Date.now(),
+    period = retry,
     test = isolated,
   }) {
     const live = ps[group],
@@ -71,8 +72,8 @@ function monitor() {
       active.revision,
       targets,
     ]);
-    if (key !== identity || now - last > interval * 2.5 || now < last) reset();
-    if (key === identity && now - last < interval) return;
+    if (key !== identity || now - last > period * 2.5 || now < last) reset();
+    if (key === identity && now - last < retry) return;
     key = identity;
     last = now;
     const alternatives = live.all
@@ -177,6 +178,10 @@ function monitor() {
     reset();
     return { next, selected, target: row.p.name, kind: entry.kind };
   }
-  return { check, reset };
+  return {
+    check,
+    reset,
+    failures: () => Math.max(0, ...Object.values(counts)),
+  };
 }
-module.exports = { monitor, interval, cooldown };
+module.exports = { monitor, cooldown };

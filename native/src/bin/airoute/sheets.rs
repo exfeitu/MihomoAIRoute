@@ -1,7 +1,14 @@
 //! 表单的草稿、提交和后台回执分开处理。预览不写入规则，保存必须带回同一版 revision。
 use super::{app::*, draw::COLORS, *};
-const TASK: [&str; 3] = ["check", "top", "full"];
-const NAMES: [&str; 3] = ["检查订阅变化", "复测优先节点", "全量检测"];
+const TASK: [&str; 4] = ["check", "top", "full", "health"];
+const NAMES: [&str; 4] = [
+    "检查订阅变化",
+    "复测优先节点",
+    "全量检测",
+    "Antigravity 检测",
+];
+const HEALTH: [&str; 3] = ["adaptive", "interval", "off"];
+const HEALTH_NAMES: [&str; 3] = ["自适应", "固定间隔", "关闭"];
 const MODES: [&str; 4] = ["每天", "固定间隔", "高级 Cron", "关闭"];
 const MODE: [&str; 4] = ["daily", "interval", "cron", "off"];
 const UNITS: [&str; 3] = ["分钟", "小时", "天"];
@@ -183,6 +190,11 @@ impl App {
                 self.offsets.clear()
             }
             "sub" | "range" | "dates" => return self.traffic_assign(key, s, i),
+            "healthMode" => {
+                if d["rule"]["mode"] != HEALTH[i] {
+                    d["rule"] = json!({"mode": HEALTH[i], "value": "300"})
+                }
+            }
             "mode" => {
                 if d["rule"]["mode"] != MODE[i] {
                     d["rule"] = json!({"mode":MODE[i],"unit":"hours","value":(["09:00","6","0 9 * * 1-5",""][i])})
@@ -276,6 +288,11 @@ impl App {
                 d["task"] = json!(i);
                 d["rule"] = d["rules"][TASK[i]].clone();
                 self.open("schedule")
+            }
+            "healthMode" => self.pick(k, "检测方式", opts(&HEALTH_NAMES)),
+            "healthSeconds" => {
+                let s = txt(&d["rule"]["value"]).to_owned();
+                self.edit("time", "间隔秒数（30 至 86400）", &s)
             }
             "mode" => self.pick(k, "计划类型", opts(&MODES)),
             "unit" => self.pick(k, "间隔单位", opts(&UNITS)),

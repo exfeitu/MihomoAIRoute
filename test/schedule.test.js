@@ -134,6 +134,7 @@ test("watch skips idle snapshots and responds immediately to IPC edits without r
   const health = t.mock.fn(async () => undefined);
   t.mock.method(require("../src/antigravity"), "monitor", () => ({
     check: health,
+    failures: () => 0,
     reset() {},
   }));
   const { run } = require("../src/engine");
@@ -150,6 +151,7 @@ test("watch skips idle snapshots and responds immediately to IPC edits without r
     return sent.filter((x) => x.type === "schedule").at(-1);
   };
   await run(opts, "watch", (s) => sent.push(s));
+  send("save", "health", { mode: "interval", value: "120" });
   assert.equal(snapshot.mock.callCount(), 1);
   await advance(60000);
   assert.equal(snapshot.mock.callCount(), 1);

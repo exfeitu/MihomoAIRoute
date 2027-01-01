@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Cron } = require("croner");
 const { atomic, json } = require("./party");
+const { healthRule } = require("./health-clock");
 
 // 只在首次创建计划时使用。用户已经保存的时间从 schedule.json 读取。
 const defaults = {
@@ -77,7 +78,8 @@ class ScheduleBook {
     this.file = path.join(home, "schedule.json");
     const existing = fs.existsSync(this.file);
     const saved = existing ? json(this.file) : defaults;
-    this.rules = {};
+    // 连通性按使用状态调度，不参与 full/top/check 的互斥和补跑。
+    this.rules = { health: healthRule(saved.health ?? { mode: "adaptive" }) };
     for (const key of keys) {
       const rule = normalize(saved[key]);
       const since = existing
@@ -98,6 +100,13 @@ class ScheduleBook {
 
   // 预览和保存共用计算逻辑。只有 save 为真且规则有变更时才写盘。
   configure(key, input, save, now = Date.now()) {
+    if (key === "health") {
+      const rule = healthRule(input);
+      const old = this.rules.health;
+      if (save && (rule.mode !== old.mode || rule.value !== old.value))
+        this.write({ ...this.rules, health: rule });
+      return [];
+    }
     if (!keys.includes(key)) throw Error("未知监测任务");
     const rule = normalize(input);
     const old = this.rules[key];

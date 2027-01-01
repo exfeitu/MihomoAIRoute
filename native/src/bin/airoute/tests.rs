@@ -105,6 +105,16 @@ fn desktop_layout_and_hit_testing() {
     a.draft["rules"] = json!({"top":{"mode":"daily","value":"15:00"},"check":{"mode":"daily","value":"09:00"},"full":{"mode":"daily","value":"03:00"}});
     a.open("settings");
     render(&mut a, &mut p, "settings", 96);
+    a.activate("schedule:3");
+    render(&mut a, &mut p, "adaptive", 120);
+    a.assign("healthMode", "", 1).unwrap();
+    a.assign("time", "120", 0).unwrap();
+    assert_eq!(a.draft["rule"]["mode"], "interval");
+    assert_eq!(a.draft["rule"]["value"], "120");
+    render(&mut a, &mut p, "health-fixed", 144);
+    a.assign("healthMode", "", 2).unwrap();
+    assert_eq!(a.draft["rule"]["mode"], "off");
+    a.back();
     a.back();
     a.activate("regions");
     render(&mut a, &mut p, "regions", 144);

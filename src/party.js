@@ -5,6 +5,7 @@ const { spawnSync } = require("node:child_process");
 const { isDeepStrictEqual: eq } = require("node:util");
 const { setTimeout: sleep } = require("node:timers/promises");
 const Y = require("yaml");
+const directPrefix = require("./direct-prefix");
 const {
   groups,
   inventory,
@@ -69,6 +70,7 @@ function scripts(opts) {
         script,
         global: x.global === true,
         digest: text && hash(text),
+        direct: directPrefix.declared(text),
         shared: decoded.includes(managed[0]),
         related:
           /MihomoAIRoute|Gemini·自动切换|AI·避开港澳台|AI Route·统一出口/.test(
@@ -266,7 +268,8 @@ function snapshot(opts, state) {
     throw Error("sync");
   if (groups(cfg).some((g) => managed.includes(g.name)))
     unbound("group_conflict");
-  const base = withoutRoutes(runtime, state);
+  const { prefix, rest } = directPrefix.separate(runtime, all, active[0]);
+  const base = withoutRoutes(rest, state);
   const guard = () => {
     try {
       if (eq(before, check()) && eq(all, scripts(opts))) return;
@@ -276,7 +279,7 @@ function snapshot(opts, state) {
     throw Error("changed");
   };
   guard();
-  return { script, runtime, base, rows: inventory(cfg), guard };
+  return { script, runtime, base, prefix, rows: inventory(cfg), guard };
 }
 function controller() {
   if (globalThis.routeNative) return routeNative.controller(hash);
@@ -326,9 +329,15 @@ async function verify(cfg, call, owned = []) {
       throw Error("verify");
   }
   const rules = (await call("/rules")).rules;
-  for (const [i, line] of cfg.rules.entries()) {
+  const first = cfg.rules.findIndex((line) => line.endsWith("," + managed[0]));
+  if (first < 0) throw Error("verify");
+  directPrefix.verifyPrefix(cfg.rules.slice(0, first), rules);
+  let start = first;
+  for (let i = first; i < cfg.rules.length; i++) {
+    const line = cfg.rules[i];
     const target = managed.find((n) => line.endsWith("," + n));
     if (!target) break;
+    start = i + 1;
     const type = line.startsWith("AND,")
       ? "AND"
       : line.startsWith("DOMAIN-SUFFIX,")
@@ -341,7 +350,6 @@ async function verify(cfg, call, owned = []) {
     )
       throw Error("verify");
   }
-  const start = cfg.rules.findIndex((line) => !line.endsWith("," + managed[0]));
   for (const [i, line] of owned.entries()) {
     if (
       cfg.rules[start + i] !== line ||
@@ -411,8 +419,9 @@ async function commit(
   validate = syntax,
   protection = null,
 ) {
-  const cfg = proposed(snap.base, state);
-  if (state.localRules) state.localOwned = addedRules(cfg, snap.base);
+  const planned = proposed(snap.base, state);
+  if (state.localRules) state.localOwned = addedRules(planned, snap.base);
+  const cfg = directPrefix.restore(planned, snap.prefix);
   const code = scriptFor(state);
   const body = Y.stringify(cfg, { lineWidth: 0 });
   if (!eq(cfg, Y.parse(body))) throw Error("yaml");

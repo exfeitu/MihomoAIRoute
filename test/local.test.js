@@ -17,7 +17,7 @@ const rule = (line) => {
   return k === "AND"
     ? { type: "AND", proxy: plan.managed[0], payload: "" }
     : {
-        type: local.kinds[k] || "Match",
+        type: k === "IP-CIDR6" ? "IPCIDR" : local.kinds[k] || "Match",
         payload: v.toLowerCase(),
         proxy: t || v,
       };
@@ -138,6 +138,98 @@ function setup(t, { other = true, legacy = false } = {}) {
     );
   return { opts, loaded, open, commit, call, reloads: () => reloads };
 }
+
+test("later Tailnet override stays first across verification, preview, save and rescan", async (t) => {
+  const { opts, open, commit, call, loaded } = setup(t);
+  const registry = read(opts.overrides);
+  const script = path.join(opts.party, "override", "tail.js");
+  const prefix = [
+    "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
+    "IP-CIDR6,fd7a:115c:a1e0::/48,DIRECT,no-resolve",
+    "DOMAIN-SUFFIX,ts.net,DIRECT",
+    "DOMAIN,other-machine,DIRECT",
+  ];
+  const source = (lines) =>
+    "// Tailnet\nfunction main(config) {\nconst first = " +
+    JSON.stringify(lines) +
+    ";\nconst existing = config.rules || [];\nconfig.rules = first.concat(existing.filter(rule => first.indexOf(rule) < 0));\nreturn config; }";
+  fs.writeFileSync(script, source(prefix));
+  const entry = { global: true, id: "tail", ext: "js", type: "local" };
+  registry.items.push(entry);
+  write(opts.overrides, registry);
+  const cfg = read(opts.runtime);
+  cfg.tun = {
+    "route-exclude-address": ["100.64.0.0/10", "fd7a:115c:a1e0::/48"],
+  };
+  cfg.rules.unshift(...prefix);
+  write(opts.runtime, cfg);
+  const state = p.json(opts.db);
+  const snap = p.snapshot(opts, state);
+  assert.deepEqual(snap.prefix, prefix);
+  assert.deepEqual(snap.base.rules, loaded.rules);
+  await p.verify(cfg, call, state.localOwned);
+  const settings = local.defaults([]);
+  settings.groups.custom = true;
+  settings.rows.push({
+    ...local.parse("DOMAIN,extra.invalid,DIRECT", "user", "p0"),
+    enabled: true,
+  });
+  const z = open({ settings });
+  assert.deepEqual(z.config.rules.slice(0, 4), prefix);
+  assert.deepEqual(z.next.localOwned, [
+    ...downloads,
+    "DOMAIN,extra.invalid,DIRECT",
+  ]);
+  await commit(z);
+  const after = read(opts.runtime);
+  assert.deepEqual(after, z.config);
+  assert.deepEqual(after.tun, cfg.tun);
+  assert.deepEqual(after.rules.slice(-loaded.rules.length), loaded.rules);
+  assert.deepEqual(p.snapshot(opts, p.json(opts.db)).prefix, prefix);
+  for (const index of [0, 1, 2, 3, 4, after.rules.indexOf(downloads[0])]) {
+    const changed = live(after);
+    changed[index].proxy = "wrong";
+    await assert.rejects(
+      p.verify(
+        after,
+        (url) => (url === "/rules" ? { rules: changed } : call(url)),
+        z.next.localOwned,
+      ),
+      /verify/,
+    );
+  }
+  const stale = p.snapshot(opts, p.json(opts.db));
+  fs.appendFileSync(script, "\n// changed");
+  assert.throws(stale.guard, /changed/);
+  const reject = () =>
+    assert.throws(() => p.snapshot(opts, p.json(opts.db)), /sync/);
+  for (const line of [
+    "DOMAIN,gemini.google.com,DIRECT",
+    "MATCH,DIRECT",
+    "DOMAIN,private,Proxy",
+    "DOMAIN-SUFFIX,com,DIRECT",
+    prefix[3],
+  ]) {
+    const wrong = [...prefix.slice(0, 3), line];
+    if (line === prefix[3]) wrong.reverse();
+    fs.writeFileSync(script, source(wrong));
+    write(opts.runtime, {
+      ...after,
+      rules: wrong.concat(after.rules.slice(4)),
+    });
+    reject();
+  }
+  fs.writeFileSync(script, source(prefix));
+  reject();
+  write(opts.runtime, after);
+  entry.global = false;
+  write(opts.overrides, registry);
+  reject();
+  entry.global = true;
+  registry.items.unshift(registry.items.pop());
+  write(opts.overrides, registry);
+  reject();
+});
 const checked = { arm: async () => () => {}, checkExit: async () => "JP-1" };
 test("new bindings and reset enable only Steam downloads while keeping community and imported suggestions", async (t) => {
   const { opts, open, commit } = setup(t);

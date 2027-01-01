@@ -109,6 +109,7 @@ class TrafficCounter {
       }
       const dd = Math.max(0, d - beforeD);
       const du = Math.max(0, u - beforeU);
+      if (dd || du) opts.onActivity?.(a);
       let needLookup = null;
       if (info.kind === "proxy" && !info.app && (!old || dd + du > 0)) {
         const directPath = m.processPath || m.process || "";

@@ -19,6 +19,7 @@ const {
 } = require("./party");
 const { scan } = require("./probe");
 const antigravity = require("./antigravity");
+const { HealthClock } = require("./health-clock");
 const { ScheduleBook, keys } = require("./schedule");
 const { connectMeter } = require("./meter_ipc");
 // 对外只传稳定的原因码与固定文案，不能把路径、节点或脚本内容带入 CLI。
@@ -136,7 +137,28 @@ function view(state, rows) {
 // send 由入口传入，测试可在内存中收集消息，无需启动 Windows 窗口。
 async function run(opts, command, send) {
   const health = antigravity.monitor();
-  let nextHealth = Date.now() + antigravity.interval;
+  let clock, cached;
+  function restartHealth() {
+    health.reset();
+    cached = undefined;
+    clock = book && new HealthClock(book.rules.health);
+  }
+  // 仅连通性检查可命中缓存。每轮复核所有输入的摘要和实际内核状态。
+  // 缓存不包含可提交的 base，故障切换还必须重新获取完整快照。
+  function readSnapshot(state, healthOnly) {
+    if (healthOnly && cached) {
+      try {
+        cached.guard();
+        return cached;
+      } catch {
+        // 文件已变，丢弃旧证据，仍按期核验新快照。
+        cached = undefined;
+        clock.failures = 0;
+        health.reset();
+      }
+    }
+    return snapshot(opts, state);
+  }
   let busy = false,
     closing = false,
     paused = command === "watch" && process.env.AIROUTE_RESTORE_PAUSE === "1",
@@ -149,7 +171,10 @@ async function run(opts, command, send) {
     if (command !== "watch") return "检查完成";
     if (!book) return "监测计划读取失败，请检查 schedule.json";
     const time = book.next();
-    if (!Number.isFinite(time)) return "正在监测 · 仅手动执行";
+    if (!Number.isFinite(time))
+      return clock?.rule.mode === "off"
+        ? "正在监测 · 仅手动执行"
+        : "正在监测 · Antigravity 检测";
     const task = keys.find((key) => book.rules[key].nextAt === time);
     const label = { full: "全量检测", top: "优先复测", check: "订阅检查" };
     return "正在监测 · 下次" + label[task] + " " + localTime(time).slice(5, 16);
@@ -160,7 +185,7 @@ async function run(opts, command, send) {
     if (!book || closing || paused || busy) return;
     const at = Math.max(
       backoff,
-      refresh ? 0 : Math.min(book.next(), nextHealth),
+      refresh ? 0 : Math.min(book.next(), clock.next()),
     );
     if (Number.isFinite(at)) {
       // 最多等一分钟就重新看时钟，应对休眠或校时；tick 会先判断是否真的到期。
@@ -179,7 +204,7 @@ async function run(opts, command, send) {
       !manual &&
       (Date.now() < backoff ||
         (!refresh &&
-          (!book || (book.next() > Date.now() && nextHealth > Date.now()))))
+          (!book || (book.next() > Date.now() && clock.next() > Date.now()))))
     ) {
       arm();
       return;
@@ -190,9 +215,16 @@ async function run(opts, command, send) {
         throw Error(conflict(opts) ? "confirmation" : "setup");
       if (fs.existsSync(opts.pending)) await rollback(opts, controller());
       const state = json(opts.db);
-      const snap = snapshot(opts, state);
+      const snap = readSnapshot(
+        state,
+        !manual && !refresh && book && book.next() > Date.now(),
+      );
       const api = controller();
       const ps = await verify(snap.runtime, api, state.localOwned);
+      if (clock && clock.rule.mode !== "off" && !paused) {
+        const { guard, runtime, rows } = snap;
+        cached = { guard, runtime, rows };
+      }
       const current = (name) =>
         ps[name]?.now === "REJECT"
           ? "无合格节点 · 已阻止"
@@ -245,13 +277,15 @@ async function run(opts, command, send) {
         return;
       }
       if (!job) {
-        if (!manual && book && Date.now() >= nextHealth) {
+        if (!manual && book && Date.now() >= clock.next()) {
           const now = Date.now();
-          nextHealth = now + antigravity.interval;
-          const cancel = () => closing || paused;
+          const currentClock = clock;
+          currentClock.last = now;
+          const cancel = () => closing || paused || currentClock !== clock;
           emit("正在检查 Antigravity 连通性");
           const change = await health.check({
             now,
+            period: currentClock.period(now),
             opts,
             snap,
             state,
@@ -259,10 +293,13 @@ async function run(opts, command, send) {
             ps,
             cancel,
           });
+          if (!cancel()) currentClock.failures = health.failures();
           if (change && !cancel()) {
             const { next, selected, target, kind } = change;
+            const full = snapshot(opts, state);
+            snap.guard();
             emit("正在核验 Antigravity 备用出口");
-            await commit(opts, snap, next, api, undefined, {
+            await commit(opts, full, next, api, undefined, {
               ...require("./local-guard"),
               switchTo: target,
               beforeSwitch: async () => {
@@ -336,7 +373,7 @@ async function run(opts, command, send) {
         backoff = Date.now() + 1500;
       }
     } catch (e) {
-      health.reset();
+      restartHealth();
       busy = false;
       const key = e.bindingCode || e.message;
       const guide = Object.hasOwn(guidance, key) && guidance[key];
@@ -376,7 +413,14 @@ async function run(opts, command, send) {
     send({ message: idle() });
   }
 
-  const { meter, handle: handleMeterMessage } = connectMeter(opts, send);
+  restartHealth();
+  const { meter, handle: handleMeterMessage } = connectMeter(
+    opts,
+    send,
+    (connection) => {
+      if (!paused && !closing && clock?.observe(connection)) arm();
+    },
+  );
 
   async function localRequest(msg) {
     const reply = { type: "local_rules", reqId: msg.reqId };
@@ -430,6 +474,7 @@ async function run(opts, command, send) {
         const save = msg.action === "save";
         reply.times = book.configure(msg.key, msg.rule, save).map(localTime);
         if (save) {
+          if (book.rules.health !== clock.rule) restartHealth();
           arm();
           if (!busy && !paused && display.rows) emit(idle());
         }
@@ -513,13 +558,14 @@ async function run(opts, command, send) {
       return;
     }
     if (cmd === "pause") {
-      health.reset();
+      restartHealth();
       paused = true;
       clearTimeout(timer);
       emit("已暂停 · 当前检测结束后丢弃未应用结果");
       return;
     }
     if (cmd === "resume") {
+      restartHealth();
       paused = false;
       refresh = true;
       backoff = 0;
